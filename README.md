@@ -22,6 +22,8 @@ export MINDTHREAD_API_KEY=mt_test_your_key   # PowerShell: $env:MINDTHREAD_API_K
 mindthread whoami                    # plan, permissions, calls left today
 ```
 
+> Version note: npm currently has 0.4.0, and this README describes 0.5.0, which is not published yet. On 0.4.0, `events --follow` polls every 60 seconds and does not pause after a daily 429 (pass `--interval 1800` on the free plan), and `patrol pending` and `approval` do not print the post text or `permalink`.
+
 Prefer not to keep it in your shell? `mindthread auth login` asks for the key at a hidden prompt and saves it to `~/.mindthread/config.json` (owner-only permissions). `MINDTHREAD_API_KEY` always wins over the saved key.
 
 **3. Schedule your first post.**
@@ -229,6 +231,7 @@ Requires Node.js 18.17 or newer.
    export MINDTHREAD_API_KEY=mt_test_你的金鑰
    mindthread whoami
    ```
+   版本說明：npm 上目前是 0.4.0，這份文件寫的是還沒發布的 0.5.0。0.4.0 的 `events --follow` 每 60 秒查一次，碰到每日上限也不會暫停（免費方案請加 `--interval 1800`）；`patrol pending` 和 `approval` 還不會印出貼文內容和 `permalink`。
 3. 排第一篇：
    ```bash
    mindthread accounts
