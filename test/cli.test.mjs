@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { matchRoute } from "../dist/routes.js";
-import { checkApiUrl, isLoopbackHost, isOfficialHost } from "../dist/client.js";
+import { checkApiUrl, isLoopbackHost, isOfficialHost, redactUrl, sameTrust } from "../dist/client.js";
 
 const BIN = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const KEY = "mt_test_FAKEKEY000000000000000wxyz";
@@ -540,4 +540,49 @@ test("a same-host redirect is followed with the key; 303 after a POST becomes a 
     assert.equal(JSON.parse(loop.stdout).error.code, "too_many_redirects");
     assert.equal(s.calls.length, 6);
   } finally { await s.close(); }
+});
+
+// ── review follow-ups, round 2 (2026-12-19) ──
+test("the key stays only within one origin or between https mindthread.tw hosts: an https to http step, a look-alike host or a plain-http official host are all refused", () => {
+  const u = (s) => new URL(s);
+  // allowed
+  assert.equal(sameTrust(u("https://mindthread.tw/api/v1/me"), u("https://mindthread.tw/api/v1/me2")), true);
+  assert.equal(sameTrust(u("https://mindthread.tw/api/v1/me"), u("https://api.mindthread.tw/x")), true);
+  assert.equal(sameTrust(u("https://api.mindthread.tw/x"), u("https://mindthread.tw/y")), true);
+  assert.equal(sameTrust(u("http://127.0.0.1:8080/a"), u("http://127.0.0.1:8080/b")), true);
+  // official https to official http: refused (the key would travel unencrypted)
+  assert.equal(sameTrust(u("https://mindthread.tw/api/v1/me"), u("http://mindthread.tw/api/v1/me")), false);
+  assert.equal(sameTrust(u("https://mindthread.tw/api/v1/me"), u("http://api.mindthread.tw/api/v1/me")), false);
+  assert.equal(sameTrust(u("http://mindthread.tw/a"), u("https://mindthread.tw/b")), false, "from plain http is a different origin");
+  // other hosts and ports
+  assert.equal(sameTrust(u("https://mindthread.tw/a"), u("https://notmindthread.tw/a")), false);
+  assert.equal(sameTrust(u("https://mindthread.tw/a"), u("https://mindthread.tw.evil.example/a")), false);
+  assert.equal(sameTrust(u("http://127.0.0.1:8080/a"), u("http://127.0.0.1:9090/a")), false);
+  assert.equal(sameTrust(u("http://127.0.0.1:8080/a"), u("http://localhost:8080/a")), false);
+});
+
+test("redactUrl hides a user name and password in a URL and leaves other text alone", () => {
+  assert.equal(redactUrl("https://user:PWSECRET@mindthread.tw/api/v1"), "https://***@mindthread.tw/api/v1");
+  assert.equal(redactUrl("https://onlyuser@mindthread.tw/api/v1"), "https://***@mindthread.tw/api/v1");
+  assert.equal(redactUrl("Cannot reach https://u:p@a.example/x: bad (https://u:p@a.example/x)"), "Cannot reach https://***@a.example/x: bad (https://***@a.example/x)");
+  assert.equal(redactUrl("https://mindthread.tw/api/v1/@me"), "https://mindthread.tw/api/v1/@me");
+  assert.equal(redactUrl("no url here"), "no url here");
+});
+
+test("an API URL with a password never prints the password: errors, the key notice, --json, auth status", async () => {
+  const withPw = "https://user:PWSECRET@mindthread.invalid/api/v1";
+  for (const args of [["whoami"], ["whoami", "--json"], ["api", "GET", "/me", "--json"], ["auth", "status"], ["auth", "status", "--json"]]) {
+    const r = await cli(args, { MINDTHREAD_API_URL: withPw });
+    assert.ok(!r.stdout.includes("PWSECRET") && !r.stderr.includes("PWSECRET"), `${args.join(" ")}: ${r.stdout}${r.stderr}`);
+    assert.ok(!r.stdout.includes("user:") && !r.stderr.includes("user:"), `${args.join(" ")} shows the user name part`);
+  }
+  const human = await cli(["whoami"], { MINDTHREAD_API_URL: withPw });
+  assert.equal(human.code, 1);
+  assert.match(human.stderr, /Cannot reach https:\/\/\*\*\*@mindthread\.invalid\/api\/v1/);
+  const status = await cli(["auth", "status", "--json"], { MINDTHREAD_API_URL: withPw });
+  assert.equal(JSON.parse(status.stdout).api_url, "https://***@mindthread.invalid/api/v1");
+  // plain http with a password is refused by the host rule, and the refusal names only the host
+  const http = await cli(["whoami"], { MINDTHREAD_API_URL: "http://user:PWSECRET@example.invalid/api/v1" });
+  assert.equal(http.code, 2);
+  assert.ok(!http.stderr.includes("PWSECRET"), http.stderr);
 });

@@ -43,6 +43,12 @@ export function resolveKey(): { key?: string; source: "env" | "config" | "none" 
 
 export const apiUrl = () => (process.env.MINDTHREAD_API_URL || readConfig().apiUrl || DEFAULT_API_URL).trim().replace(/\/+$/, "");
 
+/** Hide the user name and password of a URL (https://user:pass@host/...) in any text that is about to be printed */
+export const redactUrl = (text: string) => text.replace(/\/\/[^/@\s]*@/g, "//***@");
+
+/** apiUrl() for messages: never shows a password */
+export const shownApiUrl = () => redactUrl(apiUrl());
+
 /** Where apiUrl() came from, for error messages */
 export const apiUrlSource = () => (process.env.MINDTHREAD_API_URL ? "MINDTHREAD_API_URL" : readConfig().apiUrl ? `apiUrl in ${configFile()}` : "the default");
 
@@ -84,7 +90,7 @@ const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
 
 /** A redirect keeps the key only within the same origin, or between https mindthread.tw hosts */
-const sameTrust = (from: URL, to: URL) =>
+export const sameTrust = (from: URL, to: URL) =>
   from.origin === to.origin || (from.protocol === "https:" && to.protocol === "https:" && isOfficialHost(from.hostname) && isOfficialHost(to.hostname));
 
 export const mask = (key: string) => (key.length > 12 ? `${key.slice(0, 8)}…${key.slice(-4)}` : "…");
@@ -141,12 +147,12 @@ export async function request(method: Method, path: string, opts: { query?: Quer
       res = await fetch(target, { method: verb, headers, body: payload, redirect: "manual", signal });
     } catch (e) {
       const reason = e instanceof Error ? (e.name === "TimeoutError" ? `no answer within ${Math.round(timeoutMs / 1000)} s` : (e as Error & { cause?: Error }).cause?.message || e.message) : String(e);
-      throw new ApiError(`Cannot reach ${apiUrl()}: ${reason}`, 0, "network_error");
+      throw new ApiError(`Cannot reach ${shownApiUrl()}: ${redactUrl(reason)}`, 0, "network_error");
     }
     const location = REDIRECTS.has(res.status) ? res.headers.get("location") : null;
     if (!location) break;
     await res.body?.cancel().catch(() => {});
-    if (hop >= MAX_REDIRECTS) throw new ApiError(`Too many redirects (more than ${MAX_REDIRECTS}) from ${apiUrl()}`, res.status, "too_many_redirects");
+    if (hop >= MAX_REDIRECTS) throw new ApiError(`Too many redirects (more than ${MAX_REDIRECTS}) from ${shownApiUrl()}`, res.status, "too_many_redirects");
     let next: URL;
     try { next = new URL(location, target); } catch { throw new ApiError(`${target.host} sent an invalid redirect`, res.status, "invalid_redirect"); }
     if (!sameTrust(target, next)) {

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A password in the API URL is no longer printed.** If `MINDTHREAD_API_URL` or `apiUrl` in the config file carries a user name and password (`https://user:pass@host/…`), error messages, `--json` error output and `auth status` now show `https://***@host/…`. Before, `Cannot reach …` and the `api_url` field repeated the password as typed.
 - **Security fix (may affect a custom `MINDTHREAD_API_URL`)**: the CLI used to send the API key to whatever host `MINDTHREAD_API_URL` (or `apiUrl` in the config file) pointed at, over plain `http://` too, and the README said the key was only sent to mindthread.tw. Now:
   - A non-`https://` API URL is refused before any connection (exit code 2, error `insecure_api_url`, nothing sent). Plain `http://` is still allowed for `localhost`, `127.0.0.1` and `::1`. An unparseable URL fails with `invalid_api_url` (exit code 2).
   - When the host is not mindthread.tw or a subdomain of it, one line on stderr names the host before the key is sent (`Note: the API key will be sent to <host> …`). stdout and `--json` output are unchanged.

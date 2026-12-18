@@ -2,7 +2,7 @@
  * Output: --json prints the API envelope untouched (stdout, one document), otherwise short human text.
  * Errors: one actionable line on stderr (or the error envelope on stdout with --json) and a stable exit code.
  */
-import { ApiError, KEY_PAGE, apiUrl, resolveKey } from "./client.js";
+import { ApiError, KEY_PAGE, resolveKey, shownApiUrl } from "./client.js";
 
 export const EXIT = { ok: 0, error: 1, usage: 2, approval: 3, auth: 4, rateLimit: 5 } as const;
 
@@ -163,7 +163,7 @@ export function renderError(e: unknown): number {
   }
 
   if (state.json) {
-    printJson(e.body && typeof e.body === "object" && "error" in (e.body as object) ? e.body : { error: { code: e.code, message: e.message, api_url: apiUrl() } });
+    printJson(e.body && typeof e.body === "object" && "error" in (e.body as object) ? e.body : { error: { code: e.code, message: e.message, api_url: shownApiUrl() } });
   } else process.stderr.write(`Error: ${msg}${rid}\n`);
   return code;
 }
