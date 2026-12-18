@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Security fix (may affect a custom `MINDTHREAD_API_URL`)**: the CLI used to send the API key to whatever host `MINDTHREAD_API_URL` (or `apiUrl` in the config file) pointed at, over plain `http://` too, and the README said the key was only sent to mindthread.tw. Now:
+  - A non-`https://` API URL is refused before any connection (exit code 2, error `insecure_api_url`, nothing sent). Plain `http://` is still allowed for `localhost`, `127.0.0.1` and `::1`. An unparseable URL fails with `invalid_api_url` (exit code 2).
+  - When the host is not mindthread.tw or a subdomain of it, one line on stderr names the host before the key is sent (`Note: the API key will be sent to <host> …`). stdout and `--json` output are unchanged.
+  - Redirects are followed by the CLI itself, up to 5: only to the same origin, or between `https://` mindthread.tw hosts. A redirect to any other host stops with `cross_host_redirect` (exit code 1) and nothing is sent to that host, whatever the installed Node version's `fetch` would do. 303, and 301/302 after a POST, continue as a GET without a body, like `fetch`.
+  - Who is affected: only setups with a custom API URL. An `http://` URL to a host other than loopback stops working and must switch to `https://`. A custom `https://` host keeps working and gets the stderr note. The default URL behaves as before.
+
 - docs: README section "Research, plan and schedule in Claude" with the three Traditional Chinese prompt templates (best posts, brand interview, content map) for the MindThread API 1.22.0 tools get_top_posts, save_brand_doc and get_brand_doc. No CLI code change; npm not published.
 - docs: recipe D "pull your best posts first, then draft" (read permission only; tools list_accounts and get_top_posts), in Traditional Chinese in the README and in English with its common mistakes in [docs/agent-setup.md](docs/agent-setup.md). [docs/agent-setup.md](docs/agent-setup.md) now notes the two test-key reads that are not real data: `get_top_posts` returns three sample posts (`data_source: mock`) and brand documents live in a sandbox copy.
 

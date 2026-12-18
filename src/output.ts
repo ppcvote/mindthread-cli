@@ -150,6 +150,11 @@ export function renderError(e: unknown): number {
     case "timeout":
       msg = `${e.message} Nothing was changed; retry in ${d.retry_after_seconds ?? 30} s.`;
       break;
+    case "insecure_api_url":
+    case "invalid_api_url":
+      msg = e.message;
+      code = EXIT.usage;
+      break;
     case "network_error":
       msg = `${e.message}${process.env.MINDTHREAD_API_URL ? " (MINDTHREAD_API_URL is set)" : ""}`;
       break;

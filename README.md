@@ -202,7 +202,8 @@ mindthread api PATCH /accounts/<account_id>/settings -d '{"random_schedule":true
 
 - **Permissions per key**: each permission is `allow`, `ask` or `deny` (Settings → API keys). With `ask`, the command exits with code 3 and prints a confirmation link for the account owner; the server runs the request once they confirm.
 - **Content rules in code**: length limits, banned phrases, no hashtags, only numbers from your fact list. With `enforce: block` the server refuses a post that breaks them.
-- **Keys stay local**: the key is read from `MINDTHREAD_API_KEY` or the config file and only sent to `mindthread.tw`. Output shows at most `mt_live_…abcd`.
+- **Keys stay local**: the key is read from `MINDTHREAD_API_KEY` or the config file and sent only to the API URL: `https://mindthread.tw/api/v1` by default, or the host you set in `MINDTHREAD_API_URL` (or `apiUrl` in the config file). Output shows at most `mt_live_…abcd`.
+- **Custom API URL rules**: the URL must be `https://`; plain `http://` is refused (exit code 2, nothing is sent) unless the host is `localhost`, `127.0.0.1` or `::1`. When the host is not `mindthread.tw` or one of its subdomains, the CLI prints one line on stderr naming the host before it sends the key. Redirects are followed only within the same host (or between `https://` mindthread.tw hosts); a redirect to any other host stops with `cross_host_redirect` and the key is not sent there.
 - **Official API only**: MindThread never asks for your Threads password.
 
 ## Configuration
@@ -212,7 +213,7 @@ mindthread api PATCH /accounts/<account_id>/settings -d '{"random_schedule":true
 | `MINDTHREAD_API_KEY` | API key; overrides the saved key |
 | `MINDTHREAD_ACCOUNT` | Default account (`@handle` or id) |
 | `MINDTHREAD_JSON` | `1` = always print JSON |
-| `MINDTHREAD_API_URL` | API base URL (default `https://mindthread.tw/api/v1`) |
+| `MINDTHREAD_API_URL` | API base URL (default `https://mindthread.tw/api/v1`). The key is sent to this host. Must be `https://`, except `http://` to `localhost`, `127.0.0.1` or `::1`; see [Safety](#safety) |
 | `MINDTHREAD_TIMEOUT_MS` | Request timeout (default 310000) |
 | `MINDTHREAD_CONFIG_DIR` | Where `auth login` saves the key (default `~/.mindthread`) |
 

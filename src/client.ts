@@ -43,6 +43,50 @@ export function resolveKey(): { key?: string; source: "env" | "config" | "none" 
 
 export const apiUrl = () => (process.env.MINDTHREAD_API_URL || readConfig().apiUrl || DEFAULT_API_URL).trim().replace(/\/+$/, "");
 
+/** Where apiUrl() came from, for error messages */
+export const apiUrlSource = () => (process.env.MINDTHREAD_API_URL ? "MINDTHREAD_API_URL" : readConfig().apiUrl ? `apiUrl in ${configFile()}` : "the default");
+
+/** Hosts where plain http is allowed (local development); URL.hostname keeps the brackets on IPv6 */
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+export const isLoopbackHost = (hostname: string) => LOOPBACK.has(hostname.toLowerCase());
+
+/** mindthread.tw or one of its subdomains */
+export const isOfficialHost = (hostname: string) => {
+  const h = hostname.toLowerCase();
+  return h === "mindthread.tw" || h.endsWith(".mindthread.tw");
+};
+
+/**
+ * Check a URL before anything (the key included) is sent to it: https anywhere, plain http only
+ * to localhost, 127.0.0.1 or ::1. Throws before a connection is opened.
+ */
+export function checkApiUrl(raw: string, source = apiUrlSource()): URL {
+  let u: URL;
+  try { u = new URL(raw); } catch { throw new ApiError(`The API URL from ${source} is not a valid URL. Expected something like ${DEFAULT_API_URL}.`, 0, "invalid_api_url"); }
+  if (u.protocol === "https:") return u;
+  if (u.protocol === "http:" && isLoopbackHost(u.hostname)) return u;
+  throw new ApiError(
+    `Refusing to connect to ${u.protocol}//${u.host} (from ${source}): the API key would be sent without encryption. Use an https:// URL; plain http is only allowed for localhost, 127.0.0.1 and ::1. Nothing was sent.`,
+    0,
+    "insecure_api_url",
+  );
+}
+
+let customHostNoted = false;
+/** One stderr line per process when the key goes somewhere other than mindthread.tw */
+function noteCustomHost(u: URL): void {
+  if (customHostNoted || isOfficialHost(u.hostname)) return;
+  customHostNoted = true;
+  process.stderr.write(`Note: the API key will be sent to ${u.host} (set by ${apiUrlSource()}), not mindthread.tw.\n`);
+}
+
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 5;
+
+/** A redirect keeps the key only within the same origin, or between https mindthread.tw hosts */
+const sameTrust = (from: URL, to: URL) =>
+  from.origin === to.origin || (from.protocol === "https:" && to.protocol === "https:" && isOfficialHost(from.hostname) && isOfficialHost(to.hostname));
+
 export const mask = (key: string) => (key.length > 12 ? `${key.slice(0, 8)}…${key.slice(-4)}` : "…");
 
 export class ApiError extends Error {
@@ -78,20 +122,47 @@ export async function request(method: Method, path: string, opts: { query?: Quer
   const auth = opts.auth ?? true;
   const { key } = resolveKey();
   if (auth === true && !key) throw new ApiError("No API key", 0, "missing_key");
-  const url = apiUrl() + path + qs(opts.query);
+  let target = checkApiUrl(apiUrl() + path + qs(opts.query));
   const headers: Record<string, string> = {
     Accept: "application/json",
     "User-Agent": `mindthread-cli/${VERSION} (+https://github.com/ppcvote/mindthread-cli)`,
   };
   if (key && auth !== false) headers.Authorization = `Bearer ${key}`;
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+  if (headers.Authorization) noteCustomHost(target);
   const timeoutMs = Number(process.env.MINDTHREAD_TIMEOUT_MS) || 310_000;
+  const signal = AbortSignal.timeout(timeoutMs);
+  let verb: string = method;
+  let payload = opts.body === undefined ? undefined : JSON.stringify(opts.body);
   let res: Response;
-  try {
-    res = await fetch(url, { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body), signal: AbortSignal.timeout(timeoutMs) });
-  } catch (e) {
-    const reason = e instanceof Error ? (e.name === "TimeoutError" ? `no answer within ${Math.round(timeoutMs / 1000)} s` : (e as Error & { cause?: Error }).cause?.message || e.message) : String(e);
-    throw new ApiError(`Cannot reach ${apiUrl()}: ${reason}`, 0, "network_error");
+  // Redirects are followed by hand so the key never follows one to another host, whatever the Node version's fetch does
+  for (let hop = 0; ; hop++) {
+    try {
+      res = await fetch(target, { method: verb, headers, body: payload, redirect: "manual", signal });
+    } catch (e) {
+      const reason = e instanceof Error ? (e.name === "TimeoutError" ? `no answer within ${Math.round(timeoutMs / 1000)} s` : (e as Error & { cause?: Error }).cause?.message || e.message) : String(e);
+      throw new ApiError(`Cannot reach ${apiUrl()}: ${reason}`, 0, "network_error");
+    }
+    const location = REDIRECTS.has(res.status) ? res.headers.get("location") : null;
+    if (!location) break;
+    await res.body?.cancel().catch(() => {});
+    if (hop >= MAX_REDIRECTS) throw new ApiError(`Too many redirects (more than ${MAX_REDIRECTS}) from ${apiUrl()}`, res.status, "too_many_redirects");
+    let next: URL;
+    try { next = new URL(location, target); } catch { throw new ApiError(`${target.host} sent an invalid redirect`, res.status, "invalid_redirect"); }
+    if (!sameTrust(target, next)) {
+      throw new ApiError(
+        `${target.host} redirected to ${next.protocol}//${next.host}. The CLI does not follow redirects to another host, so the API key was not sent there. If that address is right, set MINDTHREAD_API_URL to it.`,
+        res.status,
+        "cross_host_redirect",
+      );
+    }
+    // Same rules as fetch: 303, and 301/302 after a POST, become a GET without a body
+    if (res.status === 303 ? verb !== "GET" && verb !== "HEAD" : (res.status === 301 || res.status === 302) && verb === "POST") {
+      verb = "GET";
+      payload = undefined;
+      delete headers["Content-Type"];
+    }
+    target = next;
   }
   const limit = num(res.headers.get("x-ratelimit-limit"));
   if (limit !== null) lastRate = { limit, remaining: num(res.headers.get("x-ratelimit-remaining")), resetEpoch: num(res.headers.get("x-ratelimit-reset")) };
