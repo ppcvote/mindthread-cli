@@ -6,7 +6,7 @@
 import { Command, CommanderError, Option } from "commander";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { ApiError, KEY_PAGE, VERSION, api, apiUrl, configFile, deleteConfig, lastRate, mask, request, resolveKey, seg, writeConfig, type Method } from "./client.js";
+import { ApiError, KEY_PAGE, VERSION, api, configFile, deleteConfig, lastRate, mask, request, resolveKey, seg, shownApiUrl, writeConfig, type Method } from "./client.js";
 import { humanDuration, rateLimitPause, suggestedPollSeconds } from "./polling.js";
 import { EXIT, UsageError, block, clip, emit, kv, line, printJson, printWarnings, renderError, state, table } from "./output.js";
 
@@ -157,7 +157,7 @@ auth
   .description("show which key is in use (offline; `mindthread whoami` checks it against the API)")
   .action(run(async () => {
     const { key, source } = resolveKey();
-    const info = { authenticated: Boolean(key), source, key: key ? mask(key) : null, kind: key?.startsWith("mt_test_") ? "test" : key ? "live" : null, api_url: apiUrl() };
+    const info = { authenticated: Boolean(key), source, key: key ? mask(key) : null, kind: key?.startsWith("mt_test_") ? "test" : key ? "live" : null, api_url: shownApiUrl() };
     emit(info, () => {
       if (!key) { line(`✗ No API key. Set MINDTHREAD_API_KEY or run \`mindthread auth login\`. Create one at ${KEY_PAGE}.`); return; }
       line(`✓ ${info.kind} key ${info.key} from ${source === "env" ? "MINDTHREAD_API_KEY" : configFile()}`);
