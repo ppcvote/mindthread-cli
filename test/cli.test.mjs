@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { matchRoute } from "../dist/routes.js";
-import { checkApiUrl, isLoopbackHost, isOfficialHost, redactUrl, sameTrust } from "../dist/client.js";
+import { checkApiUrl, isLoopbackHost, isOfficialHost, isPrintableKey, mask, redactUrl, sameTrust, scrubKey } from "../dist/client.js";
 
 const BIN = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const KEY = "mt_test_FAKEKEY000000000000000wxyz";
@@ -442,7 +442,8 @@ test("host rules: mindthread.tw and its subdomains are official; only localhost,
   for (const h of ["mindthread.tw", "api.mindthread.tw", "WWW.MindThread.tw"]) assert.ok(isOfficialHost(h), h);
   for (const h of ["notmindthread.tw", "mindthread.tw.example.com", "mindthread.tw.", "example.com"]) assert.ok(!isOfficialHost(h), h);
   for (const h of ["localhost", "127.0.0.1", "[::1]"]) assert.ok(isLoopbackHost(h), h);
-  for (const h of ["127.0.0.2", "[::ffff:7f00:1]", "0.0.0.0", "localhost.example.com", "10.0.0.1"]) assert.ok(!isLoopbackHost(h), h);
+  for (const h of ["127.0.0.2", "[::ffff:7f00:1]", "0.0.0.0", "localhost.example.com", "10.0.0.1", "foo.localhost", "notlocalhost", "evil.localhost"]) assert.ok(!isLoopbackHost(h), h);
+  assert.throws(() => checkApiUrl("http://foo.localhost/api/v1"), (e) => e.code === "insecure_api_url");
   assert.equal(checkApiUrl("https://example.com/api/v1").host, "example.com");
   assert.equal(checkApiUrl("http://[::1]:8080/api/v1").hostname, "[::1]");
   assert.throws(() => checkApiUrl("http://example.com/api/v1"), (e) => e.code === "insecure_api_url" && /Nothing was sent/.test(e.message));
@@ -561,12 +562,104 @@ test("the key stays only within one origin or between https mindthread.tw hosts:
   assert.equal(sameTrust(u("http://127.0.0.1:8080/a"), u("http://localhost:8080/a")), false);
 });
 
-test("redactUrl hides a user name and password in a URL and leaves other text alone", () => {
+test("redactUrl rebuilds a parsed URL: credentials become ***@, query and fragment are dropped, an unparseable string is not shown", () => {
   assert.equal(redactUrl("https://user:PWSECRET@mindthread.tw/api/v1"), "https://***@mindthread.tw/api/v1");
   assert.equal(redactUrl("https://onlyuser@mindthread.tw/api/v1"), "https://***@mindthread.tw/api/v1");
-  assert.equal(redactUrl("Cannot reach https://u:p@a.example/x: bad (https://u:p@a.example/x)"), "Cannot reach https://***@a.example/x: bad (https://***@a.example/x)");
   assert.equal(redactUrl("https://mindthread.tw/api/v1/@me"), "https://mindthread.tw/api/v1/@me");
-  assert.equal(redactUrl("no url here"), "no url here");
+  assert.equal(redactUrl("https://mindthread.tw/api/v1?token=QSECRET#FRAGSECRET"), "https://mindthread.tw/api/v1");
+  // every spelling that carries a password, none of which the old text match caught
+  const spellings = {
+    "@ in the password": "https://user:PW@SECRET@mindthread.tw/api/v1",
+    "space": "https://user:PW SECRET@mindthread.tw/api/v1",
+    "tab": "https://user:PW\tSECRET@mindthread.tw/api/v1",
+    "backslashes": "https:\\\\user:PWSECRET@mindthread.tw/api/v1",
+    "one slash": "https:/user:PWSECRET@mindthread.tw/api/v1",
+    "no slash": "https:user:PWSECRET@mindthread.tw/api/v1",
+  };
+  for (const [name, raw] of Object.entries(spellings)) {
+    const shown = redactUrl(raw);
+    assert.ok(!/SECRET|user/.test(shown), `${name}: ${shown}`);
+    assert.match(shown, /^https:\/\/\*\*\*@mindthread\.tw\/api\/v1$/, name);
+  }
+  // not a URL (a password with a slash breaks parsing): nothing of it is shown
+  assert.equal(redactUrl("https://user:PW/SECRET@"), "(invalid URL)");
+  assert.equal(redactUrl("no url here"), "(invalid URL)");
+});
+
+test("an API URL with credentials is refused before any connection, in every spelling", async () => {
+  const spellings = [
+    "https://user:PW@SECRET@mindthread.invalid/api/v1", "https://user:PW SECRET@mindthread.invalid/api/v1", "https://user:PW\tSECRET@mindthread.invalid/api/v1",
+    "https:\\\\user:PWSECRET@mindthread.invalid/api/v1", "https:/user:PWSECRET@mindthread.invalid/api/v1", "https:user:PWSECRET@mindthread.invalid/api/v1",
+    "https://user:PW/SECRET@mindthread.invalid/api/v1",
+  ];
+  for (const raw of spellings) {
+    assert.throws(() => checkApiUrl(raw), (e) => ["invalid_api_url"].includes(e.code) && !/SECRET|PW/.test(e.message), raw);
+    for (const args of [["whoami"], ["whoami", "--json"], ["auth", "status"], ["auth", "status", "--json"], ["api", "GET", "/me", "--json"]]) {
+      const r = await cli(args, { MINDTHREAD_API_URL: raw });
+      const all = r.stdout + r.stderr;
+      assert.ok(!/SECRET|PW|user:/.test(all), `${JSON.stringify(raw)} ${args.join(" ")}: ${all}`);
+      if (args[0] !== "auth") assert.equal(r.code, 2, `${JSON.stringify(raw)} ${args.join(" ")}: ${all}`);
+    }
+  }
+});
+
+test("an API key with a line break or other control character is refused before any request, and no part of it is printed", async () => {
+  const s = await rawServer(() => null);
+  try {
+    const bad = { "line break": "mt_live_FRONTPART0000\nSECRETBACKPART9999", "carriage return": "mt_live_FRONTPART0000\rSECRETBACKPART9999", "tab": "mt_live_FRONTPART0000\tSECRETBACKPART9999", "inner space": "mt_live_FRONTPART0000 SECRETBACKPART9999", "control": "mt_live_FRONTPART0000\x01SECRETBACKPART9999" };
+    for (const [name, key] of Object.entries(bad)) {
+      // MINDTHREAD_API_KEY is trimmed but not cleaned inside; the default URL is used too (no connection must be tried)
+      for (const url of [`http://127.0.0.1:${s.port}/api/v1`, ""]) {
+        for (const args of [["whoami"], ["whoami", "--json"], ["api", "GET", "/me", "--json"], ["auth", "status"], ["auth", "status", "--json"]]) {
+          const r = await cli(args, { MINDTHREAD_API_KEY: key, MINDTHREAD_API_URL: url });
+          const all = r.stdout + r.stderr;
+          assert.ok(!/FRONTPART|SECRETBACKPART/.test(all), `${name} ${args.join(" ")}: ${all}`);
+          if (args[0] === "whoami" || args[0] === "api") {
+            assert.equal(r.code, 4, `${name} ${args.join(" ")}: ${all}`);
+            assert.match(all, /not a valid key/);
+            assert.match(all, /MINDTHREAD_API_KEY/);
+          }
+        }
+      }
+    }
+    assert.equal(s.calls.length, 0, "no request reached the server");
+    // the same through the saved config file
+    const dir = mkdtempSync(join(tmpdir(), "mt-cli-badkey-"));
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ apiKey: bad["line break"] }));
+    const r = await cli(["whoami", "--json"], { MINDTHREAD_CONFIG_DIR: dir, MINDTHREAD_API_KEY: "", MINDTHREAD_API_URL: `http://127.0.0.1:${s.port}/api/v1` });
+    assert.equal(r.code, 4);
+    assert.ok(!/FRONTPART|SECRETBACKPART/.test(r.stdout + r.stderr), r.stdout + r.stderr);
+    assert.match(JSON.parse(r.stdout).error.message, /apiKey in .*config\.json/);
+    // a request that sends no key is not blocked by a bad key
+    const noAuth = await cli(["api", "GET", "/formulas", "--no-auth", "--json"], { MINDTHREAD_API_KEY: bad["line break"], MINDTHREAD_API_URL: `http://127.0.0.1:${s.port}/api/v1` });
+    assert.equal(noAuth.code, 0, noAuth.stdout + noAuth.stderr);
+    assert.equal(s.calls.length, 1);
+    assert.equal(s.calls[0].headers.authorization, undefined);
+  } finally { await s.close(); }
+});
+
+test("mask and scrubKey never reveal more than the fixed prefix and the last 4 characters", () => {
+  assert.equal(mask(KEY), "mt_test_…wxyz");
+  assert.equal(mask("short"), "…");
+  assert.equal(mask("garbage_FRONTPART0000"), "…0000", "a key without a known prefix shows only its last 4");
+  assert.equal(mask("mt_live_FRONT\nBACKPART"), "… (22 characters)");
+  assert.ok(isPrintableKey(KEY));
+  for (const k of ["a b", "a\nb", "a\tb", "a\x00b", "a…b", ""]) assert.ok(!isPrintableKey(k), JSON.stringify(k));
+  assert.equal(scrubKey(`bad header "${KEY}" here`, KEY), `bad header "mt_test_…wxyz" here`);
+  assert.equal(scrubKey("no key here", KEY), "no key here");
+  assert.equal(scrubKey("anything", undefined), "anything");
+});
+
+test("a server error that repeats the key is shown with the key masked, in text and --json", async () => {
+  const m = await mock(() => ({ status: 401, body: { error: { code: "unauthorized", message: `bad key ${KEY}` } } }));
+  try {
+    for (const args of [["whoami"], ["whoami", "--json"]]) {
+      const out = await cli(args, { MINDTHREAD_API_URL: m.url });
+      assert.equal(out.code, 4);
+      assert.ok(!(out.stdout + out.stderr).includes(KEY), out.stdout + out.stderr);
+      assert.match(out.stdout + out.stderr, /mt_test_…wxyz/);
+    }
+  } finally { await m.close(); }
 });
 
 test("an API URL with a password never prints the password: errors, the key notice, --json, auth status", async () => {
@@ -577,8 +670,8 @@ test("an API URL with a password never prints the password: errors, the key noti
     assert.ok(!r.stdout.includes("user:") && !r.stderr.includes("user:"), `${args.join(" ")} shows the user name part`);
   }
   const human = await cli(["whoami"], { MINDTHREAD_API_URL: withPw });
-  assert.equal(human.code, 1);
-  assert.match(human.stderr, /Cannot reach https:\/\/\*\*\*@mindthread\.invalid\/api\/v1/);
+  assert.equal(human.code, 2, "a URL with credentials is refused before any connection");
+  assert.match(human.stderr, /contains a user name or password/);
   const status = await cli(["auth", "status", "--json"], { MINDTHREAD_API_URL: withPw });
   assert.equal(JSON.parse(status.stdout).api_url, "https://***@mindthread.invalid/api/v1");
   // plain http with a password is refused by the host rule, and the refusal names only the host

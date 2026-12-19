@@ -101,6 +101,10 @@ export function renderError(e: unknown): number {
   let code: number = EXIT.error;
 
   switch (e.code) {
+    case "invalid_key_format":
+      msg = e.message;
+      code = EXIT.auth;
+      break;
     case "missing_key":
       msg = `No API key. Set MINDTHREAD_API_KEY or run \`mindthread auth login\`.\nCreate a key at ${KEY_PAGE}. A test key (mt_test_…) is a free sandbox: reads are real, writes are simulated.`;
       code = EXIT.auth;

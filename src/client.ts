@@ -43,8 +43,23 @@ export function resolveKey(): { key?: string; source: "env" | "config" | "none" 
 
 export const apiUrl = () => (process.env.MINDTHREAD_API_URL || readConfig().apiUrl || DEFAULT_API_URL).trim().replace(/\/+$/, "");
 
-/** Hide the user name and password of a URL (https://user:pass@host/...) in any text that is about to be printed */
-export const redactUrl = (text: string) => text.replace(/\/\/[^/@\s]*@/g, "//***@");
+/**
+ * A URL as it may be printed: parsed, then rebuilt from scheme, host and path only. A user name or
+ * password is shown as `***@`, the query and fragment are dropped, and a string that does not
+ * parse as a URL is not shown at all.
+ */
+export function redactUrl(raw: string): string {
+  let u: URL;
+  try { u = new URL(raw); } catch { return "(invalid URL)"; }
+  const userinfo = u.username || u.password ? "***@" : "";
+  return `${u.protocol}//${userinfo}${u.host}${u.pathname}`;
+}
+
+/** A printable ASCII token, which is what an HTTP header value can carry */
+export const isPrintableKey = (key: string): boolean => /^[\x21-\x7e]+$/.test(key);
+
+/** Replace every copy of the key in a text with its mask (a safety net for text that comes from elsewhere) */
+export const scrubKey = (text: string, key?: string): string => (key && key.length >= 4 ? text.split(key).join(mask(key)) : text);
 
 /** apiUrl() for messages: never shows a password */
 export const shownApiUrl = () => redactUrl(apiUrl());
@@ -69,6 +84,7 @@ export const isOfficialHost = (hostname: string) => {
 export function checkApiUrl(raw: string, source = apiUrlSource()): URL {
   let u: URL;
   try { u = new URL(raw); } catch { throw new ApiError(`The API URL from ${source} is not a valid URL. Expected something like ${DEFAULT_API_URL}.`, 0, "invalid_api_url"); }
+  if (u.username || u.password) throw new ApiError(`The API URL from ${source} contains a user name or password, which is not supported. Remove it. Expected something like ${DEFAULT_API_URL}. Nothing was sent.`, 0, "invalid_api_url");
   if (u.protocol === "https:") return u;
   if (u.protocol === "http:" && isLoopbackHost(u.hostname)) return u;
   throw new ApiError(
@@ -93,7 +109,12 @@ const MAX_REDIRECTS = 5;
 export const sameTrust = (from: URL, to: URL) =>
   from.origin === to.origin || (from.protocol === "https:" && to.protocol === "https:" && isOfficialHost(from.hostname) && isOfficialHost(to.hostname));
 
-export const mask = (key: string) => (key.length > 12 ? `${key.slice(0, 8)}…${key.slice(-4)}` : "…");
+/** Last 4 characters only (plus the fixed mt_live_/mt_test_ prefix); a key that is not a printable token shows nothing but its length */
+export function mask(key: string): string {
+  if (!isPrintableKey(key)) return `… (${key.length} characters)`;
+  const prefix = /^mt_(live|test|oat)_/.exec(key)?.[0] ?? "";
+  return key.length > 12 ? `${prefix}…${key.slice(-4)}` : "…";
+}
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code: string, readonly body: unknown = null) {
@@ -128,6 +149,12 @@ export async function request(method: Method, path: string, opts: { query?: Quer
   const auth = opts.auth ?? true;
   const { key } = resolveKey();
   if (auth === true && !key) throw new ApiError("No API key", 0, "missing_key");
+  // Checked before anything is built or sent, and the message never repeats the key: a key with a line break
+  // or other control character would otherwise come back inside the HTTP library's own error text
+  if (key && auth !== false && !isPrintableKey(key)) {
+    const where = resolveKey().source === "config" ? `apiKey in ${configFile()}` : "MINDTHREAD_API_KEY";
+    throw new ApiError(`The API key from ${where} (${key.length} characters) is not a valid key: it must be one line of printable characters with no spaces, like mt_live_… or mt_test_…. Copy it again from ${KEY_PAGE}. Nothing was sent.`, 0, "invalid_key_format");
+  }
   let target = checkApiUrl(apiUrl() + path + qs(opts.query));
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -147,7 +174,7 @@ export async function request(method: Method, path: string, opts: { query?: Quer
       res = await fetch(target, { method: verb, headers, body: payload, redirect: "manual", signal });
     } catch (e) {
       const reason = e instanceof Error ? (e.name === "TimeoutError" ? `no answer within ${Math.round(timeoutMs / 1000)} s` : (e as Error & { cause?: Error }).cause?.message || e.message) : String(e);
-      throw new ApiError(`Cannot reach ${shownApiUrl()}: ${redactUrl(reason)}`, 0, "network_error");
+      throw new ApiError(`Cannot reach ${shownApiUrl()}: ${scrubKey(reason, key)}`, 0, "network_error");
     }
     const location = REDIRECTS.has(res.status) ? res.headers.get("location") : null;
     if (!location) break;
@@ -172,13 +199,14 @@ export async function request(method: Method, path: string, opts: { query?: Quer
   }
   const limit = num(res.headers.get("x-ratelimit-limit"));
   if (limit !== null) lastRate = { limit, remaining: num(res.headers.get("x-ratelimit-remaining")), resetEpoch: num(res.headers.get("x-ratelimit-reset")) };
-  const text = await res.text();
+  // An error body is printed as is (--json), so it is checked for a copy of the key first
+  const text = res.ok ? await res.text() : scrubKey(await res.text(), key);
   let body: any = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = { raw: text.slice(0, 500) }; }
   if (!res.ok) {
     const err = body && typeof body.error === "object" ? body.error : {};
     const code = typeof err.code === "string" ? err.code : typeof body?.error === "string" ? body.error : `http_${res.status}`;
-    const message = typeof err.message === "string" ? err.message : `HTTP ${res.status}`;
+    const message = typeof err.message === "string" ? scrubKey(err.message, key) : `HTTP ${res.status}`;
     throw new ApiError(message, res.status, code, body && typeof body.error === "object" ? body : { error: { code, message, http_status: res.status } });
   }
   return (body ?? { ok: true }) as Envelope;
