@@ -78,6 +78,11 @@ export function emit(res: unknown, human: () => void): void {
   else human();
 }
 
+/** A test key never calls the model: its drafts are "[TEST] …" filler, which must not be mistaken for MindThread's writing */
+export function noteTestDrafts(res: { [k: string]: unknown }): void {
+  if (res.test_mode || resolveKey().key?.startsWith("mt_test_")) process.stderr.write("Test key: this is placeholder text, not AI writing. Use a live key (mt_live_…) to see real drafts; drafting publishes nothing.\n");
+}
+
 export class UsageError extends Error {}
 
 /** Map any failure to stderr text (or JSON on stdout) and return the exit code */
@@ -106,7 +111,7 @@ export function renderError(e: unknown): number {
       code = EXIT.auth;
       break;
     case "missing_key":
-      msg = `No API key. Set MINDTHREAD_API_KEY or run \`mindthread auth login\`.\nCreate a key at ${KEY_PAGE}. A test key (mt_test_…) is a free sandbox: reads are real, writes are simulated.`;
+      msg = `No API key. Set MINDTHREAD_API_KEY or run \`mindthread auth login\`.\nCreate a key at ${KEY_PAGE}. A test key (mt_test_…) is a free sandbox: reads are real, writes are simulated and drafts are placeholder text.`;
       code = EXIT.auth;
       break;
     case "unauthorized":

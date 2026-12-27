@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { ApiError, KEY_PAGE, VERSION, api, configFile, deleteConfig, lastRate, mask, request, resolveKey, seg, shownApiUrl, writeConfig, type Method } from "./client.js";
 import { humanDuration, rateLimitPause, suggestedPollSeconds } from "./polling.js";
-import { EXIT, UsageError, block, clip, emit, kv, line, printJson, printWarnings, renderError, state, table } from "./output.js";
+import { EXIT, UsageError, block, clip, emit, kv, line, noteTestDrafts, printJson, printWarnings, renderError, state, table } from "./output.js";
 
 // ── input helpers ────────────────────────────────────────────────────────────
 
@@ -37,7 +37,7 @@ function parseWhen(s: string): string {
     return new Date(Date.now() + Number(rel[1]) * unit).toISOString();
   }
   if (!/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(s.trim()) || Number.isNaN(Date.parse(s))) {
-    throw new UsageError(`--at needs a time with a UTC offset, e.g. 2026-11-01T09:00:00+08:00, or a relative time like +2h (got "${s}")`);
+    throw new UsageError(`--at needs a time with a UTC offset, e.g. 2027-03-01T09:00:00+08:00, or a relative time like +2h (got "${s}")`);
   }
   return s.trim();
 }
@@ -232,6 +232,7 @@ program
         if (c.rule_violations?.length) line(`  ⚠ content rules: ${JSON.stringify(c.rule_violations)}`);
         line();
       });
+      noteTestDrafts(res);
     });
   }));
 
@@ -300,6 +301,7 @@ thread
       // the hint goes to stderr so `mindthread thread generate … > thread.txt` saves only the parts
       process.stderr.write(`${parts.length} parts. Edit if needed, then: mindthread thread publish --file <file>
 `);
+      noteTestDrafts(res);
     });
   }));
 
@@ -326,7 +328,7 @@ schedules
   .command("list", { isDefault: true })
   .description("list scheduled posts")
   .addOption(accountOpt())
-  .option("--status <status>", "scheduled | publishing | published | failed | draft")
+  .option("--status <status>", "scheduled | publishing | held | published | failed | draft")
   .action(run(async (o: { account?: string; status?: string }) => {
     const account_id = o.account ? await resolveAccount(o.account) : undefined;
     const res = await api.get("/schedules", { account_id, status: o.status });
