@@ -10,18 +10,20 @@ Three ways in, all on the same API key and the same permission rules:
 
 The MCP tools are defined on the server, so a new API feature shows up without updating either npm package. The CLI wraps the REST API; anything it has no command for is one `mindthread api <METHOD> <path>` away.
 
-Start with a **test key** (`mt_test_…`): reads return your real data, writes are simulated and nothing reaches Threads. Two reads are exceptions: `get_top_posts` (`GET /accounts/{id}/top-posts`) returns three sample posts marked `data_source: mock`, and brand documents (`get_brand_doc`, `save_brand_doc`) live in a sandbox copy that live keys never read, so a test key does not see documents saved with a live key. Create keys at mindthread.tw → Settings → API keys.
+Start with a **test key** (`mt_test_…`): reads return your real data, writes are simulated and nothing reaches Threads. Drafts from a test key are placeholder text (`[TEST] Generated content #1`), not AI writing; use a live key to see real drafts. Two reads are exceptions: `get_top_posts` (`GET /accounts/{id}/top-posts`) returns three sample posts marked `data_source: mock`, and brand documents (`get_brand_doc`, `save_brand_doc`) live in a sandbox copy that live keys never read, so a test key does not see documents saved with a live key. Create keys on the [API key page](https://mindthread.tw/login?next=/settings/developers).
+
+New **live keys** use the Standard permission set, which asks you before scheduling, publishing now or sending replies. The agent gets a confirmation link (CLI exit code 3); MindThread runs the request after you confirm, and on that page you can choose to always allow scheduling. Keys made before this default changed in late December 2026 (API 1.23.0) keep the permissions they had.
 
 ## Claude Code
 
 Pick one.
 
 ```bash
+# Hosted MCP, no key: add it, then run /mcp in Claude Code and sign in with your MindThread account
+claude mcp add --transport http mindthread https://mindthread.tw/api/mcp
+
 # Hosted MCP with a key
 claude mcp add --transport http mindthread https://mindthread.tw/api/mcp --header "Authorization: Bearer $MINDTHREAD_API_KEY"
-
-# Hosted MCP, signing in with your MindThread account instead of a key (then run /mcp in Claude Code to log in)
-claude mcp add --transport http mindthread https://mindthread.tw/api/mcp
 
 # Local stdio bridge
 claude mcp add mindthread --env MINDTHREAD_API_KEY=mt_test_your_key -- npx -y mindthread-mcp
@@ -119,15 +121,19 @@ Every error is `{ "error": { "code", "message", "request_id", … } }`. The CLI 
 | 403 `approval_required` | 3 | This permission is set to "ask" | Give the human `approval.human_url`, do not resend; poll `mindthread approval <id>` / `get_approval`. The server runs the stored request once they confirm |
 | 403 `insufficient_scope` | 1 | This permission is set to "deny" | Tell the human; `error.fix` names the setting |
 | 400 `missing_schedule` | 1 | No time intent on a scheduling call | Send `publish_at` (ISO 8601 with offset) or `publish_now: true`; some routes also take `auto_optimize_time`. `error.expected_one_of` lists what that route accepts |
+| 400 `schedule_too_dense` | 1 | Another post on the account is less than 10 minutes away | Pick a time at least 10 minutes from `nearest_publish_at` |
+| 409 `duplicate_publish` | 1 | The same text was published on this account within the last 60 minutes, or an identical request is still running | Tell the human; do not send it another way. `duplicate_of` names the earlier post |
+| 409 `account_paused`, `globally_paused`, `plan_frozen` | 1 | The owner paused the account, paused everything, or the plan is frozen | Pass the message to the human; do not retry |
 | 409 `account_unavailable` | 1 | MindThread is not publishing through that account right now: it is blocked, or its Threads connection broke and must be reconnected (the message says which) | Tell the human; the owner reconnects it in the web app. Do not retry |
 | 422 content rules | 1 | The text breaks the account's content rules (`enforce: block`) | Read `rule_violations`, rewrite, send again |
+| 429 `daily_api_cap_reached` | 1 | The account reached 150 posts through the API in a rolling 24 hours (posts, not calls) | Wait until `reset_at`. Scheduling is still accepted |
 | 429 `rate_limit_exceeded`, `window: daily` | 5 | The key's daily calls are used up | Stop until `reset_at` (00:00 Asia/Taipei); every call counts, polls included. Poll no faster than `suggested_poll_interval_seconds`, or use a webhook |
 | 429 `rate_limit_exceeded`, `window: minute` | 5 | 120 calls a minute per key | Wait `retry_after_seconds` (same as `Retry-After`) |
 | `test_mode_unsupported` | 1 | That endpoint has no sandbox yet | Use a live key for it, or skip it |
 
 Bridge-only messages from `mindthread-mcp`: "MINDTHREAD_API_KEY is not set" (add it to the server's `env` and restart the client) and `held_locally: true` after a daily 429 (the bridge answers by itself until the reset so a loop cannot keep spending calls).
 
-## Newer fields agents should read (API 1.17.0 to 1.21.0)
+## Newer fields agents should read (API 1.17.0 to 1.23.0)
 
 - **`warnings[]`** (1.17.0) on publish, schedule and library: `off_hours` and `stale_time_reference`. Never blocks; show them to the human.
 - **`changed_since_last_viewed`** (1.18.0) in the same `warnings[]`: the content changed since the owner (on the web) or this key (`GET /library`, `GET /schedules`) last saw it. `detail` has `removed[]`, `added[]`, `media_changed`, `time_changed`. Show the difference before releasing. Reading through a live key records a view; `mt_test_` keys do not. Writing content is not viewing it.
@@ -136,5 +142,8 @@ Bridge-only messages from `mindthread-mcp`: "MINDTHREAD_API_KEY is not set" (add
 - **`permalink`**: cloud patrol items (`GET /patrol/cloud/pending`, with `post_author` and `posted_at`) and executed approvals (`result.permalink`) carry the post's Threads URL as Threads returned it. Use it as is; do not build URLs from media ids.
 - **Batch approve** (1.19.0): `POST /patrol/cloud/pending/approve` (CLI `patrol approve --all`), within the account's daily cap; flagged drafts (`needs_individual`) stay for one-by-one approval.
 - **Reply library** (1.20.0: `POST /patrol/cloud/library/import`, `GET /patrol/cloud/library/export`, `reply_mode` through `PUT /patrol/cloud`) and **random posting times** (1.21.0: `random_schedule`, `random_per_day`, `random_window`, `random_exclude` through `PATCH /accounts/{id}/settings`): no dedicated CLI command yet, use `mindthread api` (example in the README).
+- **Top posts and brand documents** (1.22.0: `GET /accounts/{id}/top-posts`, `GET` and `PUT /brand-docs/{doc_id}`): also through `mindthread api`, for example `mindthread api GET /accounts/<account_id>/top-posts -q metric=engagement -q limit=20`.
+- **Held posts** (1.22.2): when Threads blocks an account for a while, its due posts wait with status `held` and go out later by themselves. `mindthread schedules` lists them; do not schedule them again.
+- **`warning`** (top level, not in `warnings[]`): `daily_api_cap_approaching` from the 100th post in 24 hours.
 
 The full contract is [mindthread.tw/api/v1/openapi.json](https://mindthread.tw/api/v1/openapi.json) and the agent guide is [mindthread.tw/llms.txt](https://mindthread.tw/llms.txt).

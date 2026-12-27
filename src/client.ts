@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 export const VERSION = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
 export const DEFAULT_API_URL = "https://mindthread.tw/api/v1";
-export const KEY_PAGE = "https://mindthread.tw/settings (Settings → API keys)";
+export const KEY_PAGE = "https://mindthread.tw/login?next=/settings/developers";
 
 export interface Config { apiKey?: string; apiUrl?: string }
 

@@ -10,9 +10,9 @@ npx mindthread-cli post "Shipping day. Here is what changed this week." --accoun
 
 ## Three-minute start
 
-**1. Get an API key.** Sign up at [mindthread.tw](https://mindthread.tw), connect your Threads account, then open **Settings → API keys** and create a key.
-A **test key** (`mt_test_…`) is the safe way to try everything: reads show your real data, writes are simulated and nothing reaches Threads. Use a live key (`mt_live_…`) to post for real.
-Every plan includes API access (October 2026: free plan 50 calls a day per live key; test keys share a 500-a-day sandbox). Current limits: [mindthread.tw/developers](https://mindthread.tw/developers).
+**1. Get an API key.** Sign up at [mindthread.tw](https://mindthread.tw), connect your Threads account, then create a key on the [API key page](https://mindthread.tw/login?next=/settings/developers).
+A **test key** (`mt_test_…`) is the safe way to try the commands: reads show your real data, writes are simulated and nothing reaches Threads. Drafts from a test key are placeholder text such as `[TEST] Generated content #1`, not AI writing. Use a live key (`mt_live_…`) to see real drafts and to post; drafting publishes nothing.
+Every plan includes API access (December 2026: free plan 50 calls a day per live key; test keys share a 500-a-day sandbox). Current limits: [mindthread.tw/developers](https://mindthread.tw/developers).
 
 **2. Install and set the key.**
 
@@ -22,17 +22,17 @@ export MINDTHREAD_API_KEY=mt_test_your_key   # PowerShell: $env:MINDTHREAD_API_K
 mindthread whoami                    # plan, permissions, calls left today
 ```
 
-> Version note: npm currently has 0.4.0, and this README describes 0.5.0, which is not published yet. On 0.4.0, `events --follow` polls every 60 seconds and does not pause after a daily 429 (pass `--interval 1800` on the free plan), and `patrol pending` and `approval` do not print the post text or `permalink`.
-
 Prefer not to keep it in your shell? `mindthread auth login` asks for the key at a hidden prompt and saves it to `~/.mindthread/config.json` (owner-only permissions). `MINDTHREAD_API_KEY` always wins over the saved key.
 
 **3. Schedule your first post.**
 
 ```bash
 mindthread accounts                                   # find your @handle
-mindthread post "Hello from my terminal" --account @yourbrand --at 2026-11-01T09:00:00+08:00
-mindthread schedules --account @yourbrand             # check it is there
+mindthread post "Hello from my terminal" --account @yourbrand --at +2h      # or a time with its offset: 2027-03-01T09:00:00+08:00
+mindthread schedules --account @yourbrand             # shows posts from a live key; a test key saves nothing
 ```
+
+A new live key asks you first: with the Standard permission set (the default), `post` prints a confirmation link and exits with code 3, and MindThread schedules the post after you confirm (it appears in `schedules` then). On that page you can choose to always allow scheduling. Keys made before this default changed in late December 2026 keep the permissions they had.
 
 With one connected account you can drop `--account`; with several, set `MINDTHREAD_ACCOUNT=@yourbrand` once.
 
@@ -53,7 +53,7 @@ With one connected account you can drop `--account`; with several, set `MINDTHRE
 - Retries: pass `--idempotency-key <id>` to `post`, `thread publish` and `queue add`; a retry with the same key returns the first result instead of posting twice.
 - The CLI never reads stdin unless you pass `-` (or `--file -`), so it cannot hang waiting for input.
 - An [OpenClaw / ClawHub skill](skills/mindthread/SKILL.md) that teaches an agent this workflow ships with the package.
-- Prefer MCP? The same API is an MCP server: see [mindthread-mcp](https://github.com/ppcvote/mindthread-mcp), or run `claude mcp add --transport http mindthread https://mindthread.tw/api/mcp --header "Authorization: Bearer $MINDTHREAD_API_KEY"`.
+- Prefer MCP? The same API is an MCP server, and Claude Code needs no key for it: run `claude mcp add --transport http mindthread https://mindthread.tw/api/mcp`, then `/mcp` in Claude Code to sign in. Other apps: [mindthread-mcp](https://github.com/ppcvote/mindthread-mcp).
 - Read `warnings[]` on writes and lists: `off_hours`, `stale_time_reference` and `changed_since_last_viewed` (the content changed since the owner or this key last saw it; the CLI prints the removed and added sentences). Show them to the human before releasing.
 - Links to posts come from Threads (`permalink` on patrol items and executed approvals); never build a post URL from a media id.
 
@@ -61,7 +61,7 @@ With one connected account you can drop `--account`; with several, set `MINDTHRE
 
 | Client | Setup |
 |--------|-------|
-| Claude Code | `claude mcp add --transport http mindthread https://mindthread.tw/api/mcp --header "Authorization: Bearer $MINDTHREAD_API_KEY"`, or the CLI plus the skill in `~/.claude/skills/mindthread/` |
+| Claude Code | `claude mcp add --transport http mindthread https://mindthread.tw/api/mcp`, then `/mcp` to sign in (no key); or the CLI plus the skill in `~/.claude/skills/mindthread/` |
 | Cursor | `~/.cursor/mcp.json`: [examples/cursor-mcp.json](examples/cursor-mcp.json) (hosted) or [examples/cursor-mcp-stdio.json](examples/cursor-mcp-stdio.json) |
 | OpenClaw | `npm install -g mindthread-cli`, then `npx clawhub@latest install mindthread --workdir ~/.openclaw/workspace`, and set `MINDTHREAD_API_KEY` |
 | Claude Desktop | [examples/claude-desktop-config.json](examples/claude-desktop-config.json) |
@@ -179,7 +179,7 @@ mindthread generate "why small shops should post daily" -a @yourbrand -n 3
 mindthread queue add "the draft you picked" -a @yourbrand
 
 # A carousel at a fixed time
-mindthread post "Before and after" -a @yourbrand --at 2026-11-01T20:00:00+08:00 \
+mindthread post "Before and after" -a @yourbrand --at 2027-03-01T20:00:00+08:00 \
   --media https://example.com/before.jpg --media https://example.com/after.jpg
 
 # Many posts from one file (separate them with lines containing ---), held as drafts
@@ -225,24 +225,24 @@ Requires Node.js 18.17 or newer.
 
 三分鐘上手：
 
-1. 到 [mindthread.tw](https://mindthread.tw) 註冊、連接 Threads 帳號，在「設定 → API 金鑰」建立金鑰。建議先用測試金鑰（`mt_test_` 開頭）：讀取是真資料，寫入只模擬、不會發到 Threads。
+1. 到 [mindthread.tw](https://mindthread.tw) 註冊、連接 Threads 帳號，在[金鑰頁](https://mindthread.tw/login?next=/settings/developers)建立金鑰。先用測試金鑰（`mt_test_` 開頭）試指令：讀取是真資料，寫入只模擬、不會發到 Threads，產生的草稿是假文字（像 `[TEST] Generated content #1`）。想看真的草稿，請用正式金鑰（`mt_live_` 開頭）；只產生草稿不會發布。
 2. 安裝並設定金鑰：
    ```bash
    npm install -g mindthread-cli
    export MINDTHREAD_API_KEY=mt_test_你的金鑰
    mindthread whoami
    ```
-   版本說明：npm 上目前是 0.4.0，這份文件寫的是還沒發布的 0.5.0。0.4.0 的 `events --follow` 每 60 秒查一次，碰到每日上限也不會暫停（免費方案請加 `--interval 1800`）；`patrol pending` 和 `approval` 還不會印出貼文內容和 `permalink`。
 3. 排第一篇：
    ```bash
    mindthread accounts
-   mindthread post "從終端機發的第一篇" --account @你的帳號 --at 2026-11-01T09:00:00+08:00
+   mindthread post "從終端機發的第一篇" --account @你的帳號 --at +2h
    mindthread schedules --account @你的帳號
    ```
+   用測試金鑰排的貼文不會真的存下來，清單裡看不到；正式金鑰要等你按下確認後才會出現。
 
-接到 agent：Claude Code 用 `claude mcp add --transport http mindthread https://mindthread.tw/api/mcp --header "Authorization: Bearer $MINDTHREAD_API_KEY"`；Cursor 用 [examples/cursor-mcp.json](examples/cursor-mcp.json)；OpenClaw 先 `npm install -g mindthread-cli`，再 `npx clawhub@latest install mindthread --workdir ~/.openclaw/workspace`。完整步驟與常見錯誤怎麼處理見 [docs/agent-setup.md](docs/agent-setup.md)。
+接到 agent：Claude Code 不用金鑰，執行 `claude mcp add --transport http mindthread https://mindthread.tw/api/mcp`，再到 Claude Code 裡打 `/mcp` 登入；Cursor 用 [examples/cursor-mcp.json](examples/cursor-mcp.json)；OpenClaw 先 `npm install -g mindthread-cli`，再 `npx clawhub@latest install mindthread --workdir ~/.openclaw/workspace`。完整步驟與常見錯誤怎麼處理見 [docs/agent-setup.md](docs/agent-setup.md)。
 
-時間要帶時區（台灣是 `+08:00`），也可以寫 `+2h` 表示兩小時後。金鑰的每項權限可以設成「允許」「先問我」「拒絕」；設成「先問我」時，指令會以結束碼 3 結束並印出確認連結，帳號擁有者在 mindthread.tw 按下確認後才會執行。
+時間要帶時區（台灣是 `+08:00`），也可以寫 `+2h` 表示兩小時後。金鑰的每項權限可以設成「允許」「先問我」「拒絕」。新建的正式金鑰預設是「標準」，排程和立即發文都會先問你：指令印出確認連結並以結束碼 3 結束，帳號擁有者在 mindthread.tw 按下確認後才會執行。確認頁可以按「以後都允許」。2026 年 12 月下旬改成這個預設，在那之前建的金鑰維持原本的權限。
 
 ## License
 
