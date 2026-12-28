@@ -65,6 +65,7 @@ With one connected account you can drop `--account`; with several, set `MINDTHRE
 | Cursor | `~/.cursor/mcp.json`: [examples/cursor-mcp.json](examples/cursor-mcp.json) (hosted) or [examples/cursor-mcp-stdio.json](examples/cursor-mcp-stdio.json) |
 | OpenClaw | `npm install -g mindthread-cli`, then `npx clawhub@latest install mindthread --workdir ~/.openclaw/workspace`, and set `MINDTHREAD_API_KEY` |
 | Claude Desktop | [examples/claude-desktop-config.json](examples/claude-desktop-config.json) |
+| GitHub Actions | [examples/github-actions](examples/github-actions/): a week of posts in one Markdown file; the pull request previews them, the merge schedules them |
 
 Step-by-step setup, a first test, and a table of common errors with what the agent should do: **[docs/agent-setup.md](docs/agent-setup.md)**.
 
@@ -241,6 +242,8 @@ Requires Node.js 18.17 or newer.
    用測試金鑰排的貼文不會真的存下來，清單裡看不到；正式金鑰要等你按下確認後才會出現。
 
 接到 agent：Claude Code 不用金鑰，執行 `claude mcp add --transport http mindthread https://mindthread.tw/api/mcp`，再到 Claude Code 裡打 `/mcp` 登入；Cursor 用 [examples/cursor-mcp.json](examples/cursor-mcp.json)；OpenClaw 先 `npm install -g mindthread-cli`，再 `npx clawhub@latest install mindthread --workdir ~/.openclaw/workspace`。完整步驟與常見錯誤怎麼處理見 [docs/agent-setup.md](docs/agent-setup.md)。
+
+內容放在 GitHub 的話，可以把一週貼文寫在一份 Markdown：開 PR 時先列出會排哪幾篇，合併後自動排進 MindThread，重跑也不會重複排。範例見 [examples/github-actions](examples/github-actions/README.md#繁體中文)。
 
 時間要帶時區（台灣是 `+08:00`），也可以寫 `+2h` 表示兩小時後。金鑰的每項權限可以設成「允許」「先問我」「拒絕」。新建的正式金鑰預設是「標準」，排程和立即發文都會先問你：指令印出確認連結並以結束碼 3 結束，帳號擁有者在 mindthread.tw 按下確認後才會執行。確認頁可以按「以後都允許」。2026 年 12 月下旬改成這個預設，在那之前建的金鑰維持原本的權限。
 
