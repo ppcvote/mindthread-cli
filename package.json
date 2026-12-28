@@ -18,7 +18,7 @@
   },
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test test/cli.test.mjs test/release.test.mjs",
+    "test": "npm run build && node --test test/cli.test.mjs test/release.test.mjs test/github-actions.test.mjs",
     "test:contract": "npm run build && node --test test/contract.test.mjs",
     "test:live": "npm run build && node --test test/live.test.mjs",
     "prepublishOnly": "npm test && npm run test:contract && npm run test:live"
