@@ -1,5 +1,28 @@
 # mindthread-cli: the Threads scheduler built for AI agents
 
+```bash
+npx -y mindthread-cli init
+```
+
+| Step | What happens |
+| --- | --- |
+| 1. Sign in | Approve the code in your browser. If device sign-in is unavailable, create an API key in Settings and paste it at the hidden prompt. |
+| 2. Choose assistants | Press Enter for all detected assistants or type the numbers you want. The CLI backs up each file it changes next to the original. |
+| 3. Check access | The CLI calls `list_formulas` without a key and `get_me` with your credential. Check your plan and accounts. If needed, open the link to connect Threads. |
+| 4. Try it | Restart your assistants and paste one of the three prompts to draft a post, schedule it or review last week. |
+
+Requires Node.js 18.17 or later. If you installed the CLI globally, run `mindthread init`. This checkout includes setup ahead of the npm release. To try it from source, build it and run `node dist/index.js init`. Assistants need a published version with the `mcp` command on npm.
+
+### Setup options
+
+- Preview changes offline with `mindthread init --dry-run`. Use `--no-browser` to open the printed link yourself.
+- For scripts, run `mindthread init --yes --clients cursor,codex --json`. The sign-in URL and user code go to stderr while the CLI waits. Stdout contains one JSON result. For unattended runs set `MINDTHREAD_API_KEY` in a secret store. Assistants must inherit that variable. To supply a fallback key through a pipe, add `--key-stdin`.
+- Supported IDs are `claude-code`, `claude-desktop`, `cursor`, `vscode`, `codex`, `gemini`, `cline` and `windsurf`. Use `none` for CLI only. Detection looks for user settings and profile directories. Specify IDs to add apps that have not created a profile yet.
+- Each assistant starts `npx -y mindthread-cli mcp`. The CLI reads your credential from `~/.mindthread/config.json` or the environment. Assistant settings contain no copy of it. Keep backups private because they include your previous settings.
+- Run `mindthread doctor` for help. To replace the saved credential use `mindthread init --login`. **`mindthread logout` permanently revokes the saved credential anywhere it is used**, then removes it locally. If revocation fails, finish in Settings. To remove only the local file, use `mindthread auth logout`.
+
+## Using the CLI directly
+
 Write, schedule and publish Threads posts, work a publishing queue, review drafted replies and read insights from the shell. Every command has `--json` output and stable exit codes, so Claude Code, Codex, OpenClaw or your own scripts can drive it. Posts go out through Meta's official Threads API.
 
 ```bash
@@ -8,7 +31,7 @@ npx mindthread-cli post "Shipping day. Here is what changed this week." --accoun
 
 [繁體中文說明在下方](#繁體中文)
 
-## Three-minute start
+## Manual setup with an API key
 
 **1. Get an API key.** Sign up at [mindthread.tw](https://mindthread.tw), connect your Threads account, then open **Settings → API keys** and create a key.
 A **test key** (`mt_test_…`) is the safe way to try everything: reads show your real data, writes are simulated and nothing reaches Threads. Use a live key (`mt_live_…`) to post for real.
@@ -21,8 +44,6 @@ npm install -g mindthread-cli        # or run any command with: npx mindthread-c
 export MINDTHREAD_API_KEY=mt_test_your_key   # PowerShell: $env:MINDTHREAD_API_KEY="mt_test_your_key"
 mindthread whoami                    # plan, permissions, calls left today
 ```
-
-> Version note: npm currently has 0.4.0, and this README describes 0.5.0, which is not published yet. On 0.4.0, `events --follow` polls every 60 seconds and does not pause after a daily 429 (pass `--interval 1800` on the free plan), and `patrol pending` and `approval` do not print the post text or `permalink`.
 
 Prefer not to keep it in your shell? `mindthread auth login` asks for the key at a hidden prompt and saves it to `~/.mindthread/config.json` (owner-only permissions). `MINDTHREAD_API_KEY` always wins over the saved key.
 
@@ -215,7 +236,11 @@ mindthread api PATCH /accounts/<account_id>/settings -d '{"random_schedule":true
 | `MINDTHREAD_JSON` | `1` = always print JSON |
 | `MINDTHREAD_API_URL` | API base URL (default `https://mindthread.tw/api/v1`). The key is sent to this host. Must be `https://`, except `http://` to `localhost`, `127.0.0.1` or `::1`; see [Safety](#safety) |
 | `MINDTHREAD_TIMEOUT_MS` | Request timeout (default 310000) |
-| `MINDTHREAD_CONFIG_DIR` | Where `auth login` saves the key (default `~/.mindthread`) |
+| `MINDTHREAD_CONFIG_DIR` | Where `init` and `auth login` save credentials (default `~/.mindthread`) |
+| `MINDTHREAD_MCP_URL` | Hosted MCP endpoint (default `/api/mcp` on the API origin) |
+| `MINDTHREAD_OAUTH_URL` | Device sign-in base (default `/oauth` on the API origin) |
+| `MINDTHREAD_DEVICE_URL`, `MINDTHREAD_TOKEN_URL`, `MINDTHREAD_REVOKE_URL` | Full endpoint overrides for `device/code`, `token` and `revoke` under the sign-in base |
+| `MINDTHREAD_CLIENT_ID` | OAuth public client ID (default `mindthread-cli`) |
 
 Requires Node.js 18.17 or newer.
 

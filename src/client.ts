@@ -2,7 +2,8 @@
  * MindThread REST client: key/config resolution and one request() for every command.
  * Spec: https://mindthread.tw/api/v1/openapi.json
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { writePrivate } from "./files.js";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -11,20 +12,27 @@ export const VERSION = (createRequire(import.meta.url)("../package.json") as { v
 export const DEFAULT_API_URL = "https://mindthread.tw/api/v1";
 export const KEY_PAGE = "https://mindthread.tw/settings (Settings → API keys)";
 
-export interface Config { apiKey?: string; apiUrl?: string }
+export interface Config { apiKey?: string; apiUrl?: string; credentialType?: "device" | "key"; mcpUrl?: string; revokeUrl?: string; clientId?: string }
 
 export const configDir = () => process.env.MINDTHREAD_CONFIG_DIR || join(homedir(), ".mindthread");
 export const configFile = () => join(configDir(), "config.json");
 
-export function readConfig(): Config {
-  try { return existsSync(configFile()) ? (JSON.parse(readFileSync(configFile(), "utf8")) as Config) : {}; } catch { return {}; }
+export function readConfig(strict = false): Config {
+  try {
+    if (!existsSync(configFile())) return {};
+    const value = JSON.parse(readFileSync(configFile(), "utf8"));
+    if (!value || typeof value !== "object" || Array.isArray(value) ||
+        ["apiKey", "apiUrl", "mcpUrl", "revokeUrl", "clientId"].some(k => k in value && typeof value[k] !== "string")) throw Error();
+    return value;
+  } catch {
+    if (strict) throw new Error(`Cannot read ${configFile()}. Fix its JSON and permissions, then run mindthread init.`);
+    return {};
+  }
 }
 
 /** The config file holds a secret: owner-only permissions where the OS supports them */
 export function writeConfig(patch: Config): void {
-  mkdirSync(configDir(), { recursive: true, mode: 0o700 });
-  writeFileSync(configFile(), JSON.stringify({ ...readConfig(), ...patch }, null, 2) + "\n", { mode: 0o600 });
-  try { chmodSync(configFile(), 0o600); } catch { /* Windows: ACLs, not modes */ }
+  writePrivate(configFile(), JSON.stringify({ ...readConfig(true), ...patch }, null, 2) + "\n");
 }
 
 export function deleteConfig(): boolean {
