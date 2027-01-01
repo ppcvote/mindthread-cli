@@ -4,6 +4,8 @@
  * Every command maps to one MindThread REST call (src/routes.ts); --json prints the API envelope as-is.
  */
 import { Command, CommanderError, Option } from "commander";
+import { doctor, init, logout, setupFailure } from "./setup.js";
+import { serveMcp } from "./mcp.js";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { ApiError, KEY_PAGE, VERSION, api, configFile, deleteConfig, lastRate, mask, request, resolveKey, seg, shownApiUrl, writeConfig, type Method } from "./client.js";
@@ -114,7 +116,7 @@ Docs: https://github.com/ppcvote/mindthread-cli · API: https://mindthread.tw/ap
 
 /** Wrap an action: render errors and set the exit code without cutting stdout short */
 const run = <A extends unknown[]>(fn: (...args: A) => Promise<void>) => async (...args: A) => {
-  try { await fn(...args); } catch (e) { process.exitCode = renderError(e); }
+  try { await fn(...args); } catch (e) { if (!setupFailure(e)) process.exitCode = renderError(e); }
 };
 
 // auth ─────────────────────────────────────────────────────────────────────────
@@ -129,6 +131,19 @@ function promptHidden(question: string): Promise<string> {
     rl.question("", (answer) => { rl.close(); process.stderr.write("\n"); resolve(answer.trim()); });
   });
 }
+
+program.command("init")
+  .description("sign in, connect your assistants and check MindThread")
+  .option("--clients <list>", "comma-separated assistant IDs or none for CLI only")
+  .option("--yes", "use selected or detected clients without prompting or opening a browser")
+  .option("--dry-run", "preview changes without signing in or writing files")
+  .option("--no-browser", "display the sign-in link and code without opening a browser")
+  .option("--key-stdin", "read a fallback API key from stdin if device sign-in is unavailable")
+  .option("--login", "sign in again instead of using the saved credential")
+  .action(run(async opts => init(opts, promptHidden, readStdin)));
+program.command("doctor").description("check credentials, assistant settings and MCP access").action(run(doctor));
+program.command("logout").description("permanently revoke the saved credential everywhere it is used and remove it locally").action(run(logout));
+program.command("mcp").description("connect an assistant over standard input and output").action(run(() => serveMcp()));
 
 auth
   .command("login")
@@ -145,7 +160,7 @@ auth
       process.env.MINDTHREAD_API_KEY = key;
       try { who = (await api.get("/me")).data ?? {}; } finally { if (before === undefined) delete process.env.MINDTHREAD_API_KEY; else process.env.MINDTHREAD_API_KEY = before; }
     }
-    writeConfig({ apiKey: key });
+    writeConfig({ apiKey: key, credentialType: "key", revokeUrl: undefined, clientId: undefined });
     emit({ ok: true, saved: configFile(), key: mask(key), plan: who.plan ?? null }, () => {
       line(`✓ Saved ${mask(key)} to ${configFile()}${who.plan ? ` (plan: ${who.plan}${who.key?.label ? `, key: ${who.key.label}` : ""})` : ""}`);
       if (process.env.MINDTHREAD_API_KEY) line("  Note: MINDTHREAD_API_KEY is set in this shell and takes precedence over the saved key.");
