@@ -332,6 +332,61 @@ test("help and version exit 0; unknown commands exit 2", async () => {
   assert.equal((await cli(["nope"])).code, 2);
 });
 
+test("events --follow ends with one JSON line on a terminal error", async () => {
+  const { r } = await withMock(["events", "--follow", "--json"], {
+    override: () => fail(401, { code: "unauthorized", message: "Invalid key" }),
+  });
+  assert.equal(r.code, 4);
+  assert.equal(r.stdout.trim().split("\n").length, 1);
+  assert.equal(JSON.parse(r.stdout).error.code, "unauthorized");
+});
+
+test("help includes a command example for each group and subcommand", async () => {
+  const commands = [""];
+  for (const command of commands) {
+    const args = command ? command.split(" ") : [];
+    const r = await cli([...args, "--help"]);
+    assert.equal(r.code, 0);
+    assert.match(r.stdout, /\nExample.*\n  (?:MINDTHREAD_API_KEY=mt_test_your_key )?mindthread .+/);
+    const list = r.stdout.split("Commands:\n")[1]?.split("\n\n")[0] ?? "";
+    for (const [, name] of list.matchAll(/^  ([a-z-]+) /gm)) {
+      if (name !== "help") commands.push([...args, name].join(" "));
+    }
+  }
+});
+
+test("post preview works offline and matches the real request before account resolution", async () => {
+  const args = ["post", "Hello", "-a", "@brand_one", "--at", "2027-03-01T09:00:00+08:00"];
+  const { r, calls } = await withMock([...args, "--dry-run", "--json"], { env: { MINDTHREAD_API_KEY: "" } });
+  assert.equal(r.code, 0);
+  assert.equal(calls.length, 0);
+  const { ok, dry_run, persisted, data } = JSON.parse(r.stdout);
+  assert.deepEqual({ ok, dry_run, persisted }, { ok: true, dry_run: true, persisted: false });
+  assert.equal(data.account, "@brand_one");
+  const bad = await withMock(["post", "Hello", "--now", "--topic-tag", "--dry-run"]);
+  assert.equal(bad.r.code, 2);
+  assert.equal(bad.calls.length, 0);
+  const sent = (await withMock(args)).calls.at(-1);
+  assert.equal(data.path, sent.path);
+  assert.deepEqual({ account_id: ACC1, ...data.body }, sent.body);
+});
+
+test("JSON includes actionable errors even before the command runs", async () => {
+  for (const args of [
+    ["--json", "nope"], ["--json", "auth"], ["post", "--at", "--json", "--dry-run"],
+    ["--json", "post", "x", "--dry-run"], ["--json", "post", "x", "--dry-run", "--at", "2027-02-31T09:00:00+08:00"],
+  ]) {
+    const r = await cli(args);
+    assert.equal(r.code, 2);
+    const { error } = JSON.parse(r.stdout);
+    assert.equal(error.code, "usage_error");
+    assert.match(error.fix, /--help/);
+  }
+  const missing = await cli(["whoami", "--json"], { MINDTHREAD_API_KEY: "" });
+  assert.equal(missing.code, 4);
+  assert.match(JSON.parse(missing.stdout).error.message, /MINDTHREAD_API_KEY/);
+});
+
 // ── Polling that fits the daily quota (0.4.1, 2026-11-02): free keys have 50 calls a day and every poll counts ──
 import { suggestedPollSeconds, rateLimitPause, taipeiTime } from "../dist/polling.js";
 

@@ -1,19 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 (December 2026)
 
-- **The API key is checked before it is sent, and never printed.** A key that is not one line of printable characters (a line break or tab inside it, for example) is refused before any request with `invalid_key_format` (exit code 4). The message gives only where the key came from and its length. Before, the HTTP library's own error text, which contained the whole key, was printed as `Cannot reach …` on stderr and in the `--json` output. Any copy of the key in a network error or in an error body from the server is shown masked, and `auth status` / `auth login` show at most the fixed prefix and the last 4 characters.
-- **A password in the API URL is no longer printed, and such a URL is refused.** If `MINDTHREAD_API_URL` or `apiUrl` in the config file carries a user name or password (`https://user:pass@host/…`, in any spelling the URL parser accepts), the CLI stops with `invalid_api_url` (exit code 2) before any connection, and the message does not repeat the address. Where an address is still shown (`auth status`, `--json` `api_url`), it is rebuilt from the parsed URL as scheme, host and path (credentials as `***@`, query and fragment dropped); an address that does not parse is shown as `(invalid URL)`. Before, the credentials were hidden by a text match that missed several spellings.
-- **Security fix (may affect a custom `MINDTHREAD_API_URL`)**: the CLI used to send the API key to whatever host `MINDTHREAD_API_URL` (or `apiUrl` in the config file) pointed at, over plain `http://` too, and the README said the key was only sent to mindthread.tw. Now:
-  - A non-`https://` API URL is refused before any connection (exit code 2, error `insecure_api_url`, nothing sent). Plain `http://` is still allowed for `localhost`, `127.0.0.1` and `::1`. An unparseable URL fails with `invalid_api_url` (exit code 2).
-  - When the host is not mindthread.tw or a subdomain of it, one line on stderr names the host before the key is sent (`Note: the API key will be sent to <host> …`). stdout and `--json` output are unchanged.
-  - Redirects are followed by the CLI itself, up to 5: only to the same origin, or between `https://` mindthread.tw hosts. A redirect to any other host stops with `cross_host_redirect` (exit code 1) and nothing is sent to that host, whatever the installed Node version's `fetch` would do. 303, and 301/302 after a POST, continue as a GET without a body, like `fetch`.
-  - Who is affected: only setups with a custom API URL. An `http://` URL to a host other than loopback stops working and must switch to `https://`. A custom `https://` host keeps working and gets the stderr note. The default URL behaves as before.
+Includes the changes listed under 0.4.1 and 0.5.0, which were not published to npm.
 
-- docs: README section "Research, plan and schedule in Claude" with the three Traditional Chinese prompt templates (best posts, brand interview, content map) for the MindThread API 1.22.0 tools get_top_posts, save_brand_doc and get_brand_doc. No CLI code change; npm not published.
-- docs: recipe D "pull your best posts first, then draft" (read permission only; tools list_accounts and get_top_posts), in Traditional Chinese in the README and in English with its common mistakes in [docs/agent-setup.md](docs/agent-setup.md). [docs/agent-setup.md](docs/agent-setup.md) now notes the two test-key reads that are not real data: `get_top_posts` returns three sample posts (`data_source: mock`) and brand documents live in a sandbox copy.
+- `post --dry-run` previews the scheduling request locally without a key. Command help includes examples. JSON usage errors include a next step and `events --follow --json` keeps terminal errors on one line.
+- The agent guide covers human confirmation and the GitHub Actions example previews a week of posts from Markdown.
+- **Security:** the API key is sent only over `https://` (plain `http://` only to `localhost`, `127.0.0.1` or `::1`), and a redirect is followed only within the same origin or between `https://` mindthread.tw hosts; any other stops with `cross_host_redirect` (exit code 1). A custom `MINDTHREAD_API_URL` is named on stderr before the key goes there, and a URL that contains a user name or password is refused. Versions up to 0.4.0 sent the key to whatever URL was set, `http://` included. If you used one with a custom URL you do not trust, replace the key.
+- **Security:** a malformed key (one with a space or a line break inside, for example) is refused before anything is sent, with exit code 4. Up to 0.4.0 the error text for a key with a line break in it could contain the whole key, on stderr and in `--json` output. If that happened in a log other people can read, replace the key. Messages now show at most the prefix and the last 4 characters, and never a password from the URL.
+- Messages about a missing, rejected or disabled key link straight to the API key page.
+- Without `--json`, `generate` and `thread generate` say on stderr when the drafts come from a test key, because those are placeholder text and not AI writing.
+- The skill and docs match API 1.23.0: new live keys ask the owner before scheduling (exit code 3), posts on one account need 10 minutes between them, and there is guidance for the codes `schedule_too_dense`, `daily_api_cap_reached`, `duplicate_publish`, `account_paused`, `globally_paused` and `plan_frozen`. The skill also shows how to read an account's top posts and brand document before drafting.
+- README: Claude Code connects to the MCP server without a key. New prompt templates for best posts, a brand interview, a content map and read-only drafting (recipes A to D), in Traditional Chinese; recipe D is also in English in [docs/agent-setup.md](docs/agent-setup.md).
 
-## 0.5.0 (unreleased, prepared 2026-11-04)
+## 0.5.0 (2026-11-04, not published to npm)
 
 - `patrol pending` reads the real API shape: `post` is the post text and `post_author`, `posted_at` and `permalink` sit beside it. Before, the post text was never printed. It now prints the author and time on a `by:` line and the Threads link; the older object shape still works.
 - `approval <id>` prints `link:` with `result.permalink` once an approved publish has run (the URL Threads returned).
@@ -21,7 +21,7 @@
 - New [examples/](examples/): Claude Code commands, Claude Desktop and Cursor MCP configs (hosted and stdio), an OpenClaw environment file.
 - README: "Connect it to your agent" table, warnings and permalink notes for agents, a `mindthread api` example for 1.21.0 random posting times. The skill tells agents to hand over `permalink`.
 
-## 0.4.1 (2026-11-02)
+## 0.4.1 (2026-11-02, not published to npm)
 
 - Every call counts against the key's daily quota, including `events` polls that return nothing (free keys: 50 calls a day). `events --follow` used to poll every 60 s by default, which spends a free key's day in under an hour. The default interval now follows the key's daily quota from `X-RateLimit-Limit`: every 30 min up to 100/day, 15 min up to 200, 5 min up to 500, 2 min up to 1,000, 1 min above. It prints the interval once, and warns when an explicit `--interval` makes more calls a day than the quota.
 - A daily 429 during `--follow` pauses until `reset_at` (00:00 Asia/Taipei) with one clear line, instead of polling again; other rate limits wait `retry_after_seconds`.

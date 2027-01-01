@@ -6,10 +6,10 @@ import { ApiError, KEY_PAGE, resolveKey, shownApiUrl } from "./client.js";
 
 export const EXIT = { ok: 0, error: 1, usage: 2, approval: 3, auth: 4, rateLimit: 5 } as const;
 
-export const state = { json: false };
+export const state = { json: false, stream: false };
 
 export function printJson(value: unknown): void {
-  process.stdout.write(JSON.stringify(value, null, 2) + "\n");
+  process.stdout.write(JSON.stringify(value, null, state.stream ? 0 : 2) + "\n");
 }
 
 export const line = (s = "") => process.stdout.write(s + "\n");
@@ -78,19 +78,30 @@ export function emit(res: unknown, human: () => void): void {
   else human();
 }
 
+/** A test key never calls the model: its drafts are "[TEST] …" filler, which must not be mistaken for MindThread's writing */
+export function noteTestDrafts(res: { [k: string]: unknown }): void {
+  if (res.test_mode || resolveKey().key?.startsWith("mt_test_")) process.stderr.write("Test key: this is placeholder text, not AI writing. Use a live key (mt_live_…) to see real drafts; drafting publishes nothing.\n");
+}
+
 export class UsageError extends Error {}
+
+function localError(code: string, message: string, fix: string): void {
+  if (state.json) printJson({ error: { code, message, fix } });
+  else process.stderr.write(`Error: ${message}\n${fix}\n`);
+}
 
 /** Map any failure to stderr text (or JSON on stdout) and return the exit code */
 export function renderError(e: unknown): number {
   if (e instanceof UsageError) {
-    if (state.json) printJson({ error: { code: "usage_error", message: e.message } });
-    else process.stderr.write(`Error: ${e.message}\n`);
+    localError("usage_error", e.message, "Check the arguments with --help and try again.");
     return EXIT.usage;
   }
   if (!(e instanceof ApiError)) {
     const msg = e instanceof Error ? e.message : String(e);
-    if (state.json) printJson({ error: { code: "cli_error", message: msg } });
-    else process.stderr.write(`Error: ${msg}\n`);
+    const fix = ["ENOENT", "EISDIR", "EACCES", "EPERM"].includes((e as NodeJS.ErrnoException)?.code ?? "")
+      ? "Check the file path and permissions. For post text, pass the text directly or use --file with a readable file."
+      : "Check the input and configuration. Before retrying a write, check whether it already ran.";
+    localError("cli_error", msg, fix);
     return EXIT.error;
   }
 
@@ -106,7 +117,7 @@ export function renderError(e: unknown): number {
       code = EXIT.auth;
       break;
     case "missing_key":
-      msg = `No API key. Set MINDTHREAD_API_KEY or run \`mindthread auth login\`.\nCreate a key at ${KEY_PAGE}. A test key (mt_test_…) is a free sandbox: reads are real, writes are simulated.`;
+      msg = `No API key. Set MINDTHREAD_API_KEY or run \`mindthread auth login\`.\nCreate a key at ${KEY_PAGE}. A test key (mt_test_…) is a free sandbox: reads are real, writes are simulated and drafts are placeholder text.`;
       code = EXIT.auth;
       break;
     case "unauthorized":
@@ -118,12 +129,12 @@ export function renderError(e: unknown): number {
       code = EXIT.auth;
       break;
     case "session_required":
-      msg = "Only the signed-in owner can do this, in the MindThread web app. An API key cannot.";
+      msg = "Ask the owner to sign in to MindThread and complete this action in the web app.";
       break;
     case "insufficient_scope": {
       const fix = typeof d.fix === "string" ? d.fix : d.fix ? JSON.stringify(d.fix) : "";
       const req = Array.isArray(d.required) ? d.required.join(", ") : d.required;
-      msg = `Permission denied for this key${req ? ` (needs ${req})` : ""}: ${e.message}${fix ? `\nFix: ${fix}` : ""}`;
+      msg = `Permission denied for this key${req ? ` (needs ${req})` : ""}: ${e.message}\nFix: ${fix || "Ask the owner to review this key's permissions."}`;
       break;
     }
     case "approval_required": {
@@ -132,7 +143,7 @@ export function renderError(e: unknown): number {
       msg = [
         "Waiting for the account owner to confirm. Nothing has run yet; do not resend.",
         a.human_message ? `Message for the owner: ${a.human_message}` : "",
-        a.human_url ? `Confirm here: ${a.human_url}` : "",
+        a.human_url ? `Confirm here: ${a.human_url}` : "Ask the owner to check pending approvals in MindThread.",
         id ? `Check later: mindthread approval ${id}` : "",
       ].filter(Boolean).join("\n");
       code = EXIT.approval;
@@ -148,11 +159,44 @@ export function renderError(e: unknown): number {
     }
     case "content_rules_violated": {
       const v = d.violations ?? d.rule_violations;
-      msg = `Blocked by this account's content rules: ${e.message}${v ? `\nViolations: ${JSON.stringify(v)}` : ""}`;
+      msg = `Blocked by this account's content rules: ${e.message}${v ? `\nViolations: ${JSON.stringify(v)}` : ""}\nRevise the text and show the changes to the owner before resubmitting.`;
       break;
     }
+    case "missing_schedule":
+      msg = `${e.message}. Choose --at +2h, --now or --best-time for post. For api, check expected_one_of.`;
+      break;
+    case "publish_at_in_past":
+    case "invalid_publish_at":
+      msg = `${e.message}. Choose a future time with a UTC offset or use --at +2h.`;
+      break;
+    case "account_not_found":
+    case "account_not_connected":
+      msg = `${e.message}. Run mindthread accounts and select a connected handle or ID with --account.`;
+      break;
+    case "schedule_too_dense":
+      msg = `${e.message}. Pick a time at least 10 minutes from ${d.nearest_publish_at ?? "the nearest scheduled post"}.`;
+      break;
+    case "daily_api_cap_reached":
+      msg = `${e.message}. Wait until ${d.reset_at ?? "the posting limit resets"} before publishing.`;
+      break;
+    case "duplicate_publish":
+    case "idempotency_result_unknown":
+      msg = `${e.message}. Ask the owner to check Threads and schedules. Do not resend with a new key.`;
+      break;
+    case "account_paused":
+    case "globally_paused":
+    case "plan_frozen":
+    case "account_unavailable":
+      msg = `${e.message}. Ask the owner to check the account in MindThread before trying again.`;
+      break;
+    case "approval_not_supported":
+      msg = `${e.message}. Review each reply with the owner and approve one id at a time.`;
+      break;
+    case "test_mode_unsupported":
+      msg = `${e.message}. Skip this action in test mode. For a post preview, use post --dry-run.`;
+      break;
     case "timeout":
-      msg = `${e.message} Nothing was changed; retry in ${d.retry_after_seconds ?? 30} s.`;
+      msg = `${e.message} Check whether the write ran before retrying. Wait at least ${d.retry_after_seconds ?? 30} s.`;
       break;
     case "insecure_api_url":
     case "invalid_api_url":
@@ -160,14 +204,19 @@ export function renderError(e: unknown): number {
       code = EXIT.usage;
       break;
     case "network_error":
-      msg = `${e.message}${process.env.MINDTHREAD_API_URL ? " (MINDTHREAD_API_URL is set)" : ""}`;
+      msg = `${e.message}${process.env.MINDTHREAD_API_URL ? " (MINDTHREAD_API_URL is set)" : ""}. Check the connection and API URL. Before retrying a write, check Threads and schedules.`;
       break;
     default:
-      msg = `${e.message} [${e.code}${e.status ? `, HTTP ${e.status}` : ""}]`;
+      msg = `${e.message} [${e.code}${e.status ? `, HTTP ${e.status}` : ""}]. Check the command with --help and share the request ID with support if the error persists.`;
   }
 
   if (state.json) {
-    printJson(e.body && typeof e.body === "object" && "error" in (e.body as object) ? e.body : { error: { code: e.code, message: e.message, api_url: shownApiUrl() } });
+    if (e.body && typeof e.body === "object" && "error" in (e.body as object)) {
+      printJson(e.body);
+      process.stderr.write(`Error: ${msg}${rid}\n`);
+    } else {
+      printJson({ error: { code: e.code, message: msg, api_url: shownApiUrl() } });
+    }
   } else process.stderr.write(`Error: ${msg}${rid}\n`);
   return code;
 }
