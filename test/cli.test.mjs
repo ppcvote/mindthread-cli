@@ -332,10 +332,74 @@ test("help and version exit 0; unknown commands exit 2", async () => {
   assert.equal((await cli(["nope"])).code, 2);
 });
 
+test("events --follow ends with one JSON line on a terminal error", async () => {
+  const { r } = await withMock(["events", "--follow", "--json"], {
+    override: () => fail(401, { code: "unauthorized", message: "Invalid key" }),
+  });
+  assert.equal(r.code, 4);
+  assert.equal(r.stdout.trim().split("\n").length, 1);
+  assert.equal(JSON.parse(r.stdout).error.code, "unauthorized");
+});
+
+test("help includes a command example for each group and subcommand", async () => {
+  const commands = [""];
+  for (const command of commands) {
+    const args = command ? command.split(" ") : [];
+    const r = await cli([...args, "--help"]);
+    assert.equal(r.code, 0);
+    assert.match(r.stdout, /\nExample.*\n  (?:MINDTHREAD_API_KEY=mt_test_your_key )?mindthread .+/);
+    const list = r.stdout.split("Commands:\n")[1]?.split("\n\n")[0] ?? "";
+    for (const [, name] of list.matchAll(/^  ([a-z-]+) /gm)) {
+      if (name !== "help") commands.push([...args, name].join(" "));
+    }
+  }
+});
+
+test("post preview works offline and matches the real request before account resolution", async () => {
+  const args = ["post", "Hello", "-a", "@brand_one", "--at", "2027-03-01T09:00:00+08:00"];
+  const { r, calls } = await withMock([...args, "--dry-run", "--json"], { env: { MINDTHREAD_API_KEY: "" } });
+  assert.equal(r.code, 0);
+  assert.equal(calls.length, 0);
+  const { ok, dry_run, persisted, data } = JSON.parse(r.stdout);
+  assert.deepEqual({ ok, dry_run, persisted }, { ok: true, dry_run: true, persisted: false });
+  assert.equal(data.account, "@brand_one");
+  const bad = await withMock(["post", "Hello", "--now", "--topic-tag", "--dry-run"]);
+  assert.equal(bad.r.code, 2);
+  assert.equal(bad.calls.length, 0);
+  const sent = (await withMock(args)).calls.at(-1);
+  assert.equal(data.path, sent.path);
+  assert.deepEqual({ account_id: ACC1, ...data.body }, sent.body);
+});
+
+test("JSON includes actionable errors even before the command runs", async () => {
+  for (const args of [
+    ["--json", "nope"], ["--json", "auth"], ["post", "--at", "--json", "--dry-run"],
+    ["--json", "post", "x", "--dry-run"], ["--json", "post", "x", "--dry-run", "--at", "2027-02-31T09:00:00+08:00"],
+  ]) {
+    const r = await cli(args);
+    assert.equal(r.code, 2);
+    const { error } = JSON.parse(r.stdout);
+    assert.equal(error.code, "usage_error");
+    assert.match(error.fix, /--help/);
+  }
+  const missing = await cli(["whoami", "--json"], { MINDTHREAD_API_KEY: "" });
+  assert.equal(missing.code, 4);
+  assert.match(JSON.parse(missing.stdout).error.message, /MINDTHREAD_API_KEY/);
+});
+
+test("post --dry-run ends with the next step: where to get a test key, and whether the key in use is live", async () => {
+  const args = ["post", "Hello", "--at", "+2h", "--dry-run"];
+  const [none, trial, live] = await Promise.all(["", KEY, KEY.replace("mt_test_", "mt_live_")].map((k) => withMock(args, { env: { MINDTHREAD_API_KEY: k } })));
+  assert.match(none.r.stdout, /Next: create a test key at https:\/\/mindthread\.tw\/login\?next=\/settings\/developers, .* without --dry-run/);
+  assert.match(trial.r.stdout, /Next: .* Your test key only simulates it\./);
+  assert.match(live.r.stdout, /Next: your key is live\./);
+  for (const x of [none, trial, live]) assert.equal(x.calls.length, 0);
+});
+
 // ── Polling that fits the daily quota (0.4.1, 2026-11-02): free keys have 50 calls a day and every poll counts ──
 import { suggestedPollSeconds, rateLimitPause, taipeiTime } from "../dist/polling.js";
 
-/** Run a never-ending command (events --follow) for `ms`, then stop it */
+/** Run a never-ending command (events --follow) and stop it `ms` after its first line on stderr, so a slow machine cannot end the run before the first poll */
 async function followFor(args, override, ms) {
   const m = await mock(override);
   try {
@@ -347,6 +411,7 @@ async function followFor(args, override, ms) {
     child.stdout.on("data", (d) => (stdout += d));
     child.stderr.on("data", (d) => (stderr += d));
     child.stdin.end();
+    for (const giveUp = Date.now() + 60_000; !stderr && child.exitCode === null && Date.now() < giveUp;) await new Promise((r) => setTimeout(r, 50));
     await new Promise((r) => setTimeout(r, ms));
     child.kill();
     await new Promise((r) => child.on("close", r));

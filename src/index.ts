@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
  * mindthread: the Threads scheduler built for AI agents, as a CLI.
- * Every command maps to one MindThread REST call (src/routes.ts); --json prints the API envelope as-is.
+ * API commands print the response envelope with --json. Local commands have their own output.
  */
 import { Command, CommanderError, Option } from "commander";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { ApiError, KEY_PAGE, VERSION, api, configFile, deleteConfig, lastRate, mask, request, resolveKey, seg, shownApiUrl, writeConfig, type Method } from "./client.js";
 import { humanDuration, rateLimitPause, suggestedPollSeconds } from "./polling.js";
-import { EXIT, UsageError, block, clip, emit, kv, line, printJson, printWarnings, renderError, state, table } from "./output.js";
+import { EXIT, UsageError, block, clip, emit, kv, line, noteTestDrafts, printJson, printWarnings, renderError, state, table } from "./output.js";
 
 // ── input helpers ────────────────────────────────────────────────────────────
 
@@ -34,10 +34,14 @@ function parseWhen(s: string): string {
   const rel = /^\+(\d+)\s*([mhd])$/i.exec(s.trim());
   if (rel) {
     const unit = { m: 60_000, h: 3_600_000, d: 86_400_000 }[rel[2].toLowerCase() as "m" | "h" | "d"];
-    return new Date(Date.now() + Number(rel[1]) * unit).toISOString();
+    const date = new Date(Date.now() + Number(rel[1]) * unit);
+    if (!Number.isFinite(date.getTime()) || Number(rel[1]) === 0) throw new UsageError("Choose a positive delay, such as +2h");
+    return date.toISOString();
   }
-  if (!/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(s.trim()) || Number.isNaN(Date.parse(s))) {
-    throw new UsageError(`--at needs a time with a UTC offset, e.g. 2026-11-01T09:00:00+08:00, or a relative time like +2h (got "${s}")`);
+  const day = /^\d{4}-\d{2}-\d{2}/.exec(s.trim())?.[0];
+  const validDay = day && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
+  if (!validDay || !/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(s.trim()) || Number.isNaN(Date.parse(s))) {
+    throw new UsageError(`--at needs a time with a UTC offset, e.g. 2027-03-01T09:00:00+08:00, or a relative time like +2h (got "${s}")`);
   }
   return s.trim();
 }
@@ -97,10 +101,11 @@ program
   .name("mindthread")
   .description("Threads scheduler built for AI agents: write, schedule and publish Threads posts, review replies and read insights.")
   .version(VERSION, "-v, --version")
-  .option("--json", "print the raw API response as JSON (for scripts and agents)")
+  .option("--json", "print JSON on stdout (events --follow streams one event per line)")
+  .configureOutput({ writeErr: (message) => { if (!state.json) process.stderr.write(message); } })
   .showHelpAfterError("(add --help for usage)")
   .exitOverride()
-  .hook("preAction", () => { state.json = Boolean(program.opts().json) || process.env.MINDTHREAD_JSON === "1"; })
+  .hook("preAction", (_, command) => { if (command.name() === "api") state.json = true; })
   .addHelpText("after", `
 Environment:
   MINDTHREAD_API_KEY   API key (mt_live_… or mt_test_…), overrides the saved key
@@ -132,7 +137,7 @@ function promptHidden(question: string): Promise<string> {
 
 auth
   .command("login")
-  .description("save an API key to ~/.mindthread/config.json (prompts when no key is given)")
+  .description("save an API key to the config file (prompts when no key is given)")
   .argument("[key]", "the key, or '-' to read it from stdin; omit it to paste at a hidden prompt")
   .option("--no-verify", "save without checking the key against the API")
   .action(run(async (keyArg: string | undefined, opts: { verify: boolean }) => {
@@ -158,6 +163,11 @@ auth
   .action(run(async () => {
     const { key, source } = resolveKey();
     const info = { authenticated: Boolean(key), source, key: key ? mask(key) : null, kind: key?.startsWith("mt_test_") ? "test" : key ? "live" : null, api_url: shownApiUrl() };
+    if (!key && state.json) {
+      printJson({ ...info, error: { code: "missing_key", message: `Set MINDTHREAD_API_KEY or run mindthread auth login. Create a key at ${KEY_PAGE}.` } });
+      process.exitCode = EXIT.auth;
+      return;
+    }
     emit(info, () => {
       if (!key) { line(`✗ No API key. Set MINDTHREAD_API_KEY or run \`mindthread auth login\`. Create one at ${KEY_PAGE}.`); return; }
       line(`✓ ${info.kind} key ${info.key} from ${source === "env" ? "MINDTHREAD_API_KEY" : configFile()}`);
@@ -232,6 +242,7 @@ program
         if (c.rule_violations?.length) line(`  ⚠ content rules: ${JSON.stringify(c.rule_violations)}`);
         line();
       });
+      noteTestDrafts(res);
     });
   }));
 
@@ -243,40 +254,61 @@ program
   .option("--now", "publish immediately")
   .option("--at <time>", "publish at an ISO 8601 time with offset, or relative like +2h")
   .option("--best-time", "let MindThread pick the next best slot (text only, up to 500 chars)")
+  .option("--dry-run", "preview the request locally without a key, account lookup or API call")
   .option("--media <url>", "public https image URL; repeat or comma-separate for a carousel (2-10)", collect, [])
   .option("--video <url>", "public https MP4/MOV")
   .option("--topic-tag <tag>", "Threads topic tag (plain words, no #)")
   .option("--no-auto-thread", "do not split text over 500 chars into a thread")
   .option("--file <path>", "read the text from a file ('-' for stdin)")
   .option("--idempotency-key <key>", "retrying with the same key returns the first result instead of posting twice")
-  .action(run(async (textArg: string | undefined, o: { account?: string; now?: boolean; at?: string; bestTime?: boolean; media: string[]; video?: string; topicTag?: string; autoThread: boolean; file?: string; idempotencyKey?: string }) => {
+  .action(run(async (textArg: string | undefined, o: { account?: string; now?: boolean; at?: string; bestTime?: boolean; dryRun?: boolean; media: string[]; video?: string; topicTag?: string; autoThread: boolean; file?: string; idempotencyKey?: string }) => {
+    // Commander can consume a flag as the value of a preceding option. Never send a preview.
+    if (options.includes("--dry-run") && !o.dryRun) throw new UsageError("Move --dry-run before the other options and supply each missing value");
     const modes = [o.now, o.at, o.bestTime].filter(Boolean).length;
     if (modes !== 1) throw new UsageError("Choose exactly one of --now, --at <time> or --best-time");
     const hasMedia = o.media.length > 0 || Boolean(o.video);
     if (o.media.length && o.video) throw new UsageError("--media and --video cannot be combined");
     if (o.bestTime && hasMedia) throw new UsageError("--best-time schedules text only; use --at for posts with media");
     const text = textArg === undefined && !o.file && hasMedia ? "" : await readText(textArg, o.file, "post text");
-    if (!text && !hasMedia) throw new UsageError("The post is empty");
-    const account_id = await resolveAccount(o.account);
-    const res = o.bestTime
-      ? await api.post("/content/schedule", { account_id, text, auto_optimize_time: true, idempotency_key: o.idempotencyKey })
-      : await api.post("/content/publish", {
-          account_id, text: text || undefined,
+    if (!text.trim() && !hasMedia) throw new UsageError("The post is empty. Add text, --media or --video");
+    if (o.bestTime && [...text].length > 500) throw new UsageError("Shorten the text to 500 characters or use --at");
+    const path = o.bestTime ? "/content/schedule" : "/content/publish";
+    const body = o.bestTime
+      ? { text, auto_optimize_time: true, idempotency_key: o.idempotencyKey }
+      : {
+          text: text || undefined,
           media_urls: o.media.length ? o.media : undefined, video_url: o.video,
           publish_now: o.now ? true : undefined, publish_at: o.at ? parseWhen(o.at) : undefined,
           auto_thread: o.autoThread === false ? false : undefined, topic_tag: o.topicTag, idempotency_key: o.idempotencyKey,
-        });
+        };
+    if (o.dryRun) {
+      const account = (o.account ?? process.env.MINDTHREAD_ACCOUNT)?.trim() || null;
+      const data = { method: "POST", path, account, body };
+      emit({ ok: true, dry_run: true, persisted: false, data }, () => {
+        line("Dry run: nothing was sent.");
+        line(`POST ${path}`);
+        line(`  Account: ${account ?? "resolved when sending"}`);
+        kv(body);
+        const { key } = resolveKey();
+        line(key?.startsWith("mt_test_") ? "Next: run the same command without --dry-run. Your test key only simulates it."
+          : key ? "Next: your key is live. Without --dry-run this can publish or schedule for real, so confirm the account, text and time first."
+          : `Next: create a test key at ${KEY_PAGE}, set MINDTHREAD_API_KEY, and run the same command without --dry-run. A test key simulates the post.`);
+      });
+      return;
+    }
+    const res = await api.post(path, { account_id: await resolveAccount(o.account), ...body });
     emit(res, () => {
       const d = res.data ?? {};
       const p = d.post ?? d;
       const when = p.publish_at ?? d.publish_at;
-      line(p.status === "published" || o.now ? "✓ Published" : `✓ Scheduled${when ? ` for ${when}` : ""}`);
+      if (res.test_mode) line("Test key: simulated, nothing was posted or saved.");
+      else if (p.status === "draft" || p.status === "held") line(`Post status: ${p.status}`);
+      else line(p.status === "published" || o.now ? "✓ Published" : `✓ Scheduled${when ? ` for ${when}` : ""}`);
       kv(p, ["id", "kind", "status", "threads_post_id", "publish_at", "topic_tag"]);
       if (p.topic_tag_dropped || d.topic_tag_dropped) line("  ⚠ Threads refused the topic tag; posted without it");
       const v = p.rule_violations ?? d.rule_violations;
       if (v?.length) line(`  ⚠ content rules: ${JSON.stringify(v)}`);
       printWarnings(d.warnings);
-      if (res.test_mode) line("  (test key: simulated, nothing was posted)");
     });
   }));
 
@@ -300,6 +332,7 @@ thread
       // the hint goes to stderr so `mindthread thread generate … > thread.txt` saves only the parts
       process.stderr.write(`${parts.length} parts. Edit if needed, then: mindthread thread publish --file <file>
 `);
+      noteTestDrafts(res);
     });
   }));
 
@@ -315,7 +348,7 @@ thread
     if (parts.length < 2 || parts.length > 10) throw new UsageError(`A thread needs 2-10 parts (got ${parts.length})`);
     const account_id = await resolveAccount(o.account);
     const res = await api.post("/content/publish-thread", { account_id, thread_parts: parts, idempotency_key: o.idempotencyKey });
-    emit(res, () => { line(`✓ Thread published (${parts.length} parts)`); kv(res.data ?? {}, ["post_id", "parts_published", "thread_post_ids"]); });
+    emit(res, () => { line(res.test_mode ? "Test key: simulated, nothing was posted." : `✓ Thread published (${parts.length} parts)`); kv(res.data ?? {}, ["post_id", "parts_published", "thread_post_ids"]); });
   }));
 
 // schedules ────────────────────────────────────────────────────────────────────
@@ -326,9 +359,9 @@ schedules
   .command("list", { isDefault: true })
   .description("list scheduled posts")
   .addOption(accountOpt())
-  .option("--status <status>", "scheduled | publishing | published | failed | draft")
+  .option("--status <status>", "scheduled | publishing | held | published | failed | draft")
   .action(run(async (o: { account?: string; status?: string }) => {
-    const account_id = o.account ? await resolveAccount(o.account) : undefined;
+    const account_id = o.account || process.env.MINDTHREAD_ACCOUNT ? await resolveAccount(o.account) : undefined;
     const res = await api.get("/schedules", { account_id, status: o.status });
     emit(res, () => {
       table((res.data?.schedules ?? []).map((s: Record<string, any>) => ({ ...s, when: s.publish_at ?? s.scheduled_at })),
@@ -383,7 +416,8 @@ queue
     const items = texts.map((text) => (o.media.length ? { text, media_urls: o.media } : { text }));
     const res = await api.post("/library", { account_id, status: o.draft ? "draft" : "queued", items, idempotency_key: o.idempotencyKey });
     emit(res, () => {
-      line(`✓ Added ${res.data?.added ?? items.length} ${o.draft ? "draft(s)" : "item(s) to the queue"}`);
+      if (res.test_mode) line("Test key: simulated, nothing was saved.");
+      else line(`✓ Added ${res.data?.added ?? items.length} ${o.draft ? "draft(s)" : "item(s) to the queue"}`);
       for (const it of res.data?.items ?? []) if (it.rule_violations?.length) line(`  ⚠ ${it.id}: ${JSON.stringify(it.rule_violations)}`);
       if (res.data?.ids) line(`  ids: ${res.data.ids.join(", ")}`);
     });
@@ -528,7 +562,7 @@ patrol
     if (o.reply !== undefined && (o.all || ids.length !== 1)) throw new UsageError("--reply works with exactly one id");
     if (!o.all && ids.length === 1) {
       const res = await api.post(`/patrol/cloud/pending/${seg(ids[0])}/approve`, { reply: o.reply });
-      emit(res, () => line(`✓ Sent ${ids[0]}${res.data?.edited ? " (edited)" : ""}`));
+      emit(res, () => line(res.test_mode ? "Test key: simulated, no reply was sent." : `✓ Sent ${ids[0]}${res.data?.edited ? " (edited)" : ""}`));
       return;
     }
     // API 1.19.0 batch approve: needs patrol:reply_send = allow (ask keys get approval_not_supported; approve one by one instead)
@@ -536,11 +570,12 @@ patrol
     const res = await api.post("/patrol/cloud/pending/approve", body);
     emit(res, () => {
       const d = res.data ?? {};
-      line(`✓ Sent ${(d.approved ?? []).length} repl${(d.approved ?? []).length === 1 ? "y" : "ies"}`);
+      if (res.test_mode) line("Test key: simulated, no replies were sent.");
+      else line(`✓ Sent ${(d.approved ?? []).length} repl${(d.approved ?? []).length === 1 ? "y" : "ies"}`);
       for (const s of d.skipped ?? []) line(`  left pending  ${s.id}  ${s.reason}${s.flags?.length ? ` (${s.flags.join(", ")})` : ""}`);
       for (const f of d.failed ?? []) line(`  not sent      ${f.id}  ${f.code}${f.message ? `: ${clip(f.message, 120)}` : ""}`);
       if ((d.skipped ?? []).some((s: { reason?: string }) => s.reason === "needs_individual")) line("  Flagged drafts: read each one, then `mindthread patrol approve <id>`");
-      if (d.remaining) line(`  ${d.remaining} more pending: run --all again`);
+      if (d.remaining) line(`  ${d.remaining} more pending: review them before approving more`);
     });
   }));
 
@@ -575,7 +610,7 @@ program
   .action(run(async (o: { since?: string; types?: string; limit?: number; follow?: boolean; interval?: number }) => {
     const show = (evs: Array<Record<string, any>>) => {
       for (const ev of evs) {
-        if (state.json) process.stdout.write(JSON.stringify(ev) + "\n");
+        if (state.json) printJson(ev);
         else line(`${ev.created_at ?? ev.at ?? ""}  ${ev.type ?? ev.event ?? ""}  ${clip(JSON.stringify(ev.data ?? ev.payload ?? {}), 120)}`);
       }
     };
@@ -585,6 +620,8 @@ program
       emit(res, () => { show(res.data?.events ?? []); if (!(res.data?.events ?? []).length) line("  No events."); });
       return;
     }
+    // A terminal error must fit on one line just like the events above.
+    state.stream = true;
     // Default interval follows the key's daily quota (X-RateLimit-Limit): every poll counts, even an empty one (2026-11-02)
     let told = false;
     for (;;) {
@@ -680,6 +717,7 @@ settings
   .option("--reason <text>", "why (stored with the change)")
   .option("--dry-run", "preview: shows whether it would apply, ask the owner or be denied; writes nothing")
   .action(run(async (o: { account?: string; persona?: string; scheduleTimes?: string; reviewBeforePublish?: boolean; autoReply?: boolean; autoThread?: boolean; enabled?: boolean; contentRules?: string; ifMatch?: string; reason?: string; dryRun?: boolean }) => {
+    if (options.includes("--dry-run") && !o.dryRun) throw new UsageError("Move --dry-run before the other options and supply each missing value");
     const body: Record<string, unknown> = {
       persona: o.persona?.startsWith("@") ? readFileSync(o.persona.slice(1), "utf8") : o.persona,
       schedule_times: o.scheduleTimes, review_before_publish: o.reviewBeforePublish, auto_reply_enabled: o.autoReply,
@@ -749,11 +787,87 @@ program
 
 // ── main ─────────────────────────────────────────────────────────────────────
 
+// Keep write examples on a test key even when the shell has a live key.
+const examples: Record<string, string> = {
+  mindthread: 'post "Hello from my terminal" --at +2h --dry-run',
+  auth: "status --json",
+  "auth login": "login",
+  "auth status": "status --json",
+  "auth logout": "logout --json",
+  whoami: "--json",
+  accounts: "--json",
+  "connect-link": "--json",
+  generate: '"Launch notes" -n 2 --json',
+  post: '"Hello from my terminal" --at +2h --dry-run --json',
+  thread: 'generate "Launch notes" -n 2',
+  "thread generate": '"Launch notes" -n 2',
+  "thread publish": '"Part one" "Part two"',
+  schedules: "list --status scheduled",
+  "schedules list": "--status scheduled",
+  "schedules cancel": "schedule_id",
+  queue: "list --status draft",
+  "queue list": "--status draft",
+  "queue add": '"Launch notes" --draft',
+  "queue approve": "item_id",
+  "queue archive": "item_id",
+  "queue rm": "item_id",
+  "queue edit": 'item_id "Updated draft"',
+  insights: "-a all -p 7d",
+  patrol: "pending --json",
+  "patrol status": "--json",
+  "patrol set": "--keywords design --review",
+  "patrol keywords": "--json",
+  "patrol pending": "--json",
+  "patrol approve": "pending_id",
+  "patrol reject": "pending_id",
+  "patrol log": "--days 1",
+  "patrol stats": "--days 7",
+  events: "--limit 5 --json",
+  webhooks: "list --json",
+  "webhooks list": "--json",
+  "webhooks add": "https://example.com/hooks --events post.published",
+  "webhooks rm": "webhook_id",
+  experiments: "list --json",
+  "experiments list": "--json",
+  "experiments create": '"Launch notes"',
+  "experiments get": "experiment_id",
+  "experiments cancel": "experiment_id",
+  settings: "get --json",
+  "settings get": "--json",
+  "settings set": "--review-before-publish true --dry-run",
+  usage: "--days 7",
+  approval: "apr_example --json",
+  formulas: "--json",
+  api: "GET /formulas --no-auth",
+};
+const testWrites = new Set([
+  "thread publish", "schedules cancel", "queue add", "queue approve", "queue archive", "queue rm",
+  "queue edit", "patrol set", "patrol approve", "patrol reject", "webhooks add", "webhooks rm",
+  "experiments create", "experiments cancel",
+]);
+
+function addExamples(command: Command, parent = ""): void {
+  const name = parent ? `${parent} ${command.name()}` : command.name();
+  const key = name.replace(/^mindthread /, "");
+  const prefix = testWrites.has(key) ? "MINDTHREAD_API_KEY=mt_test_your_key " : "";
+  const hint = prefix ? " (Bash, replace the placeholder with your test key)" : "";
+  command.addHelpText("after", `\nExample${hint}\n  ${prefix}${name} ${examples[key]}`);
+  for (const child of command.commands) addExamples(child, name);
+}
+
+addExamples(program);
+const args = process.argv.slice(2);
+const options = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+state.json = options.includes("--json") || process.env.MINDTHREAD_JSON === "1" || args[0] === "api";
+state.stream = false;
 try {
   await program.parseAsync(process.argv);
 } catch (e) {
   if (e instanceof CommanderError) {
-    process.exitCode = ["commander.helpDisplayed", "commander.version", "commander.help"].includes(e.code) ? EXIT.ok : EXIT.usage;
-  } else if (e instanceof ApiError || e instanceof UsageError) process.exitCode = renderError(e);
-  else throw e;
+    const info = ["commander.helpDisplayed", "commander.version", "commander.help"].includes(e.code);
+    if (info && e.exitCode === 0) process.exitCode = EXIT.ok;
+    else if (e.code === "commander.help" && state.json) process.exitCode = renderError(new UsageError("Choose a command or subcommand."));
+    else if (state.json) process.exitCode = renderError(new UsageError(e.message.replace(/^error: /, "")));
+    else process.exitCode = EXIT.usage;
+  } else process.exitCode = renderError(e);
 }

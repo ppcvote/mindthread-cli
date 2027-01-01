@@ -1,0 +1,44 @@
+# Copy to .github/workflows/threads-week.yml
+# Pull request: print which posts would be scheduled. This job does not use the API key.
+# Merge to main: schedule them through MindThread, each post once.
+name: Threads week
+
+on:
+  pull_request:
+    paths: ["threads/**"]
+  push:
+    branches: [main] # your default branch
+    paths: ["threads/**"]
+  workflow_dispatch: # "Run workflow" on the Actions tab: safe to press again, nothing is scheduled twice
+
+permissions: {}
+
+jobs:
+  dry-run:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Show what would be scheduled
+        run: node .github/scripts/schedule-week.mjs threads
+
+  schedule:
+    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # only to push the branch mindthread-scheduled, the record of what was sent
+    concurrency:
+      group: threads-week # one run at a time
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }} # re-running an old run still uses today's files
+      - run: npm install --global --ignore-scripts mindthread-cli@0.5.1
+      - name: Schedule the posts
+        run: node .github/scripts/schedule-week.mjs threads --apply
+        env:
+          MINDTHREAD_API_KEY: ${{ secrets.MINDTHREAD_API_KEY }}
