@@ -1,10 +1,10 @@
 # Changelog
 
-## 0.5.1 (December 2026)
+## 0.5.1 (January 2027)
 
 Includes the changes listed under 0.4.1 and 0.5.0, which were not published to npm.
 
-- `post --dry-run` previews the scheduling request locally without a key. Command help includes examples. JSON usage errors include a next step and `events --follow --json` keeps terminal errors on one line.
+- `post --dry-run` previews the scheduling request locally without a key, and says what to do next. Command help includes examples. JSON usage errors include a next step and `events --follow --json` keeps terminal errors on one line.
 - The agent guide covers human confirmation and the GitHub Actions example previews a week of posts from Markdown.
 - **Security:** the API key is sent only over `https://` (plain `http://` only to `localhost`, `127.0.0.1` or `::1`), and a redirect is followed only within the same origin or between `https://` mindthread.tw hosts; any other stops with `cross_host_redirect` (exit code 1). A custom `MINDTHREAD_API_URL` is named on stderr before the key goes there, and a URL that contains a user name or password is refused. Versions up to 0.4.0 sent the key to whatever URL was set, `http://` included. If you used one with a custom URL you do not trust, replace the key.
 - **Security:** a malformed key (one with a space or a line break inside, for example) is refused before anything is sent, with exit code 4. Up to 0.4.0 the error text for a key with a line break in it could contain the whole key, on stderr and in `--json` output. If that happened in a log other people can read, replace the key. Messages now show at most the prefix and the last 4 characters, and never a password from the URL.

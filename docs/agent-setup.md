@@ -4,16 +4,14 @@ Use the CLI for shell commands and scripts. Use MCP for clients that call tools 
 
 ## Preview a schedule locally
 
-Use Node.js 18.17+ and npm. From this checkout, run:
+Use Node.js 18.17+ and npm.
 
 ```bash
-npm install
-npm run build
-npm install -g .
+npm install -g mindthread-cli
 mindthread post "Hello from my terminal" --at +2h --dry-run --json
 ```
 
-Expect exit 0, `dry_run: true`, `persisted: false` and an ISO timestamp in `data.body.publish_at`. This works without an account or key. A preview skips account lookup and server checks. The [README](../README.md#three-minute-start) also covers the npm package and test keys.
+Expect exit 0, `dry_run: true`, `persisted: false` and an ISO timestamp in `data.body.publish_at`. This works without an account or key. A preview skips account lookup and server checks. The [README](../README.md#three-minute-start) also covers test keys.
 
 Use `post --dry-run` for an offline preview. The separate `settings set --dry-run` command needs a key and an account to check permissions on the server.
 
@@ -45,6 +43,8 @@ claude mcp add --transport http mindthread https://mindthread.tw/api/mcp --heade
 # Local stdio bridge
 claude mcp add mindthread --env MINDTHREAD_API_KEY=mt_test_your_key -- npx -y mindthread-mcp
 ```
+
+In PowerShell, write `"--"` with the quotes, and `$env:MINDTHREAD_API_KEY` in place of `$MINDTHREAD_API_KEY`.
 
 Prefer the shell? Install the CLI and give Claude Code the skill, which tells it to use `--json`, read exit codes and show approval links instead of retrying:
 

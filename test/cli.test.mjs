@@ -387,10 +387,19 @@ test("JSON includes actionable errors even before the command runs", async () =>
   assert.match(JSON.parse(missing.stdout).error.message, /MINDTHREAD_API_KEY/);
 });
 
+test("post --dry-run ends with the next step: where to get a test key, and whether the key in use is live", async () => {
+  const args = ["post", "Hello", "--at", "+2h", "--dry-run"];
+  const [none, trial, live] = await Promise.all(["", KEY, KEY.replace("mt_test_", "mt_live_")].map((k) => withMock(args, { env: { MINDTHREAD_API_KEY: k } })));
+  assert.match(none.r.stdout, /Next: create a test key at https:\/\/mindthread\.tw\/login\?next=\/settings\/developers, .* without --dry-run/);
+  assert.match(trial.r.stdout, /Next: .* Your test key only simulates it\./);
+  assert.match(live.r.stdout, /Next: your key is live\./);
+  for (const x of [none, trial, live]) assert.equal(x.calls.length, 0);
+});
+
 // ── Polling that fits the daily quota (0.4.1, 2026-11-02): free keys have 50 calls a day and every poll counts ──
 import { suggestedPollSeconds, rateLimitPause, taipeiTime } from "../dist/polling.js";
 
-/** Run a never-ending command (events --follow) for `ms`, then stop it */
+/** Run a never-ending command (events --follow) and stop it `ms` after its first line on stderr, so a slow machine cannot end the run before the first poll */
 async function followFor(args, override, ms) {
   const m = await mock(override);
   try {
@@ -402,6 +411,7 @@ async function followFor(args, override, ms) {
     child.stdout.on("data", (d) => (stdout += d));
     child.stderr.on("data", (d) => (stderr += d));
     child.stdin.end();
+    for (const giveUp = Date.now() + 60_000; !stderr && child.exitCode === null && Date.now() < giveUp;) await new Promise((r) => setTimeout(r, 50));
     await new Promise((r) => setTimeout(r, ms));
     child.kill();
     await new Promise((r) => child.on("close", r));

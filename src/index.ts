@@ -289,6 +289,10 @@ program
         line(`POST ${path}`);
         line(`  Account: ${account ?? "resolved when sending"}`);
         kv(body);
+        const { key } = resolveKey();
+        line(key?.startsWith("mt_test_") ? "Next: run the same command without --dry-run. Your test key only simulates it."
+          : key ? "Next: your key is live. Without --dry-run this can publish or schedule for real, so confirm the account, text and time first."
+          : `Next: create a test key at ${KEY_PAGE}, set MINDTHREAD_API_KEY, and run the same command without --dry-run. A test key simulates the post.`);
       });
       return;
     }

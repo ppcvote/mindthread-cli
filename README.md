@@ -20,14 +20,7 @@ mindthread post "Hello from my terminal" --at +2h --dry-run --json
 
 Look for `dry_run: true`, `persisted: false` and `data.body.publish_at` (UTC, two hours from now). Nothing is sent. The preview checks CLI inputs. Account lookup, permissions and schedule conflicts require the API.
 
-If your installed version lacks `post --dry-run`, run these commands from this checkout to try the current code.
-
-```bash
-npm install
-npm run build
-npm install -g .
-mindthread post "Hello from my terminal" --at +2h --dry-run --json
-```
+If an older install does not know `--dry-run`, run `npm install -g mindthread-cli@latest`.
 
 **Try the API with a test key.** Sign up at [mindthread.tw](https://mindthread.tw), connect your Threads account, then create a key on the [API key page](https://mindthread.tw/login?next=/settings/developers).
 A **test key** (`mt_test_…`) is the safe way to try the commands: reads show your real data, writes are simulated and nothing reaches Threads. Drafts from a test key are placeholder text such as `[TEST] Generated content #1`, not AI writing. Use a live key (`mt_live_…`) to see real drafts and to post; drafting publishes nothing.
@@ -208,7 +201,7 @@ mindthread post "Before and after" -a "@yourbrand" --at 2027-03-01T20:00:00+08:0
 # Separate posts with lines containing --- and keep them as drafts
 printf 'Launch notes\n---\nWhat changed\n' | mindthread queue add - -a "@yourbrand" --draft
 
-# Review replies that cloud patrol drafted. Set PENDING_ID to an approved item ID.
+# Review replies that cloud patrol drafted. Set PENDING_ID to the ID of an item the human has approved.
 mindthread patrol pending -a "@yourbrand"
 mindthread patrol approve "$PENDING_ID" --reply "Thanks, that is exactly why we built it."
 # Or approve a batch: up to 50, within the account's daily cap; flagged drafts stay for one-by-one approval
@@ -254,7 +247,7 @@ mindthread --version
 mindthread post "從終端機預覽排程" --at +2h --dry-run --json
 ```
 
-看到 `dry_run: true` 和 `persisted: false` 就完成了。預計發文時間在 `data.body.publish_at`，以 UTC 顯示。這次預覽不會送出請求。若安裝的版本還沒有 `--dry-run`，請在這份原始碼的根目錄依序執行 `npm install`、`npm run build`、`npm install -g .`，再試一次。
+看到 `dry_run: true` 和 `persisted: false` 就完成了。預計發文時間在 `data.body.publish_at`，以 UTC 顯示。這次預覽不會送出請求。以前裝過舊版、認不得 `--dry-run` 的話，執行 `npm install -g mindthread-cli@latest` 更新。
 
 想用測試金鑰試排程，請照以下步驟。
 
